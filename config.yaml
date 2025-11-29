@@ -1,0 +1,65 @@
+
+database_url: ""
+
+# query: |
+#   with c as (
+#         select
+#          count(distinct i_s.feedback_id) as f_count, 
+#         i_s.ip1_id, 
+#         max(i_s.date) as latest_date
+#         from insight_summary i_s
+#         where i_s.project_id = 1401
+#         group by ip1_id
+#     )
+
+#     select
+#     i.id AS r_id,
+#     i.name AS r_name,
+#     i.long_description AS r_long_description,
+#     c.f_count as ic_count,
+#     c.latest_date as latest_date,
+#     it.id AS type_id,
+#     it.colour AS colour,
+#     it.name AS type_name,
+#     it.sentiment AS sentiment,
+#     til.tag_id AS tag_id,
+#     tg.id AS tg_id,
+#     it.icon AS icon
+#     from c c
+#     join insight i on i.id = c.ip1_id and i.project_id = 1401
+#     JOIN insight_type it ON it.id = i.insight_type_id
+#     left join tag_insight_link til on til.insight_id = i.id
+#     LEFT JOIN tag_group_link tgl ON tgl.tag_id = til.tag_id
+#     LEFT JOIN tag_group tg ON tg.id = tgl.group_id
+#     order by c.f_count desc
+
+query: |
+ SELECT DISTINCT
+  On (
+                                  f.id) f.id as feedback_id,
+                  raw_f.date                 AS raw_date,
+                  raw_f.content              AS raw_content,
+                  -- one line per feedback this way,
+                  jsonb_agg(DISTINCT jsonb_build_object( 'id', filter.id, 'name', filter.name, 'tags', jsonb_build_object( 'id', t.id, 'name', t.name ) )) AS filters,
+                  jsonb_agg( DISTINCT jsonb_build_object( 'id', i.id, 'name', i.long_description, 'type', i.insight_type_id
+                  -- 'starred', ui.user_id
+                  ) ) AS insights
+  FROM            processed_feedback f
+  JOIN            feedback raw_f
+  ON              f.feedback_id = raw_f.id
+  JOIN            insight i
+  ON              i.feedback_id = f.id
+  JOIN            tag_feedback_link tfl
+  ON              tfl.feedback_id = f.id
+  JOIN            tag t
+  ON              t.id = tfl.tag_id
+  JOIN            filter filter
+  ON              filter.id = t.filter_id
+  WHERE           f.project_id = 1401
+  AND             raw_f.date >= '2000-01-01'::date
+  AND             raw_f.date <= '2030-01-01'::date
+  GROUP BY        f.id,
+                  raw_f.content,
+                  raw_f.date
+  ORDER BY        f.id
+  LIMIT           100 

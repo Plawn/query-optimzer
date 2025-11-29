@@ -1,0 +1,22 @@
+[package]
+name = "sql-optimizer"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+sqlx = { version = "0.7", features = ["runtime-tokio-native-tls", "postgres", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+async-openai = "0.23" # Vérifiez la compatibilité Azure dans la doc
+dotenv = "0.15"
+chrono = "0.4"
+anyhow = "1.0"
+regex = "1.12.2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+reqwest = "0.11"
+log = "0.4"
+sqlparser = "0.48" # NEW: For parsing table names
+sqlformat = "0.2"
