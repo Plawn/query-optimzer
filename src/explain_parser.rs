@@ -167,21 +167,69 @@ pub fn diagnose_problems(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     let mut problems = Vec::new();
 
     // Check for sequential scans on large tables
-    for node in &plan.nodes {
+    for (idx, node) in plan.nodes.iter().enumerate() {
         if node.node_type == PlanNodeType::SeqScan && node.actual_rows > 1000 {
             let severity = (node.actual_time_ms * node.loops as f64) / plan.total_time_ms.max(1.0);
             if severity > 0.1 {
+                let table_name = node.table_name.as_deref().unwrap_or("unknown");
+
+                // Try to find the join condition that involves this table
+                // Look at parent nodes (lower index with lower depth) for join conditions
+                let mut suggested_column: Option<String> = None;
+                let mut join_context = String::new();
+
+                // Find alias used for this table by looking at the node text
+                // Also check parent Hash Join / Merge Join nodes
+                for parent_idx in (0..idx).rev() {
+                    let parent = &plan.nodes[parent_idx];
+                    if parent.depth < node.depth {
+                        if let Some(ref cond) = parent.join_condition {
+                            join_context = format!(" (Join condition: {})", cond);
+                            // Try to extract column for this table
+                            let cond_clean = cond.trim_matches(|c| c == '(' || c == ')');
+                            if let Some((left, right)) = cond_clean.split_once('=') {
+                                for part in [left.trim(), right.trim()] {
+                                    // Check if this part references our table (by alias or name)
+                                    if part.contains('.') {
+                                        let parts: Vec<&str> = part.split('.').collect();
+                                        if parts.len() == 2 {
+                                            // Heuristic: if alias matches first 3 chars of table name
+                                            let alias = parts[0].to_lowercase();
+                                            let col = parts[1];
+                                            let table_lower = table_name.to_lowercase();
+                                            if table_lower.starts_with(&alias) || alias.starts_with(&table_lower[..table_lower.len().min(3)]) {
+                                                suggested_column = Some(col.to_string());
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        break; // Only check immediate parent with join condition
+                    }
+                }
+
+                let suggestion = if let Some(ref col) = suggested_column {
+                    format!("CREATE INDEX idx_{table}_{col} ON {table}({col})",
+                            table = table_name, col = col)
+                } else if let Some(ref filter) = node.filter {
+                    format!("Add an index on the filter column: {}", filter)
+                } else {
+                    "Add an index on the joined column".to_string()
+                };
+
                 problems.push(ProblemDiagnosis {
                     category: OptimizationCategory::MissingIndex,
                     severity,
                     description: format!(
-                        "Sequential scan on '{}' reading {} rows ({}% of query time)",
-                        node.table_name.as_deref().unwrap_or("unknown"),
+                        "Sequential scan on '{}' reading {} rows ({}% of query time){}",
+                        table_name,
                         node.actual_rows,
-                        (severity * 100.0) as i32
+                        (severity * 100.0) as i32,
+                        join_context
                     ),
                     affected_tables: node.table_name.iter().cloned().collect(),
-                    suggested_approach: "Add an index on the filtered/joined columns".to_string(),
+                    suggested_approach: suggestion,
                 });
             }
         }
@@ -265,6 +313,90 @@ pub fn diagnose_problems(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
                 });
             }
         }
+
+        // Check for ineffective index usage (index scan but many rows filtered after)
+        if matches!(node.node_type, PlanNodeType::IndexScan | PlanNodeType::BitmapHeapScan) {
+            if let Some(removed) = node.rows_removed_by_filter {
+                if removed > node.actual_rows * 2 {
+                    problems.push(ProblemDiagnosis {
+                        category: OptimizationCategory::IneffectiveIndex,
+                        severity: 0.5,
+                        description: format!(
+                            "Index on '{}' not selective enough - {} rows filtered after index scan",
+                            node.table_name.as_deref().unwrap_or("unknown"),
+                            removed
+                        ),
+                        affected_tables: node.table_name.iter().cloned().collect(),
+                        suggested_approach: "Use a more selective composite index or partial index".to_string(),
+                    });
+                }
+            }
+        }
+
+        // Check for bad join order (small table driving large table in nested loop)
+        if node.node_type == PlanNodeType::NestedLoop && node.actual_rows > 0 {
+            // Heuristic: if we're doing many loops on a large result, join order might be wrong
+            if node.loops > 1000 {
+                problems.push(ProblemDiagnosis {
+                    category: OptimizationCategory::BadJoinOrder,
+                    severity: 0.6,
+                    description: format!(
+                        "Nested loop with {} iterations suggests suboptimal join order",
+                        node.loops
+                    ),
+                    affected_tables: vec![],
+                    suggested_approach: "Consider rewriting JOIN order or adding index to enable hash join".to_string(),
+                });
+            }
+        }
+
+        // Check for too many rows being processed
+        if node.actual_rows > 100000 && node.depth == 0 {
+            problems.push(ProblemDiagnosis {
+                category: OptimizationCategory::TooManyRows,
+                severity: 0.4,
+                description: format!(
+                    "Query processing {} rows - consider adding LIMIT or more selective filters",
+                    node.actual_rows
+                ),
+                affected_tables: vec![],
+                suggested_approach: "Add LIMIT clause or more restrictive WHERE conditions".to_string(),
+            });
+        }
+    }
+
+    // Check for missing statistics (estimated vs actual rows way off)
+    for node in &plan.nodes {
+        if node.estimated_rows > 0.0 && node.actual_rows > 0 {
+            let ratio = (node.actual_rows as f64) / node.estimated_rows;
+            if ratio > 10.0 || ratio < 0.1 {
+                problems.push(ProblemDiagnosis {
+                    category: OptimizationCategory::MissingStatistics,
+                    severity: 0.3,
+                    description: format!(
+                        "Row estimate way off for {:?}: estimated {:.0}, actual {} ({:.1}x difference)",
+                        node.node_type, node.estimated_rows, node.actual_rows, ratio
+                    ),
+                    affected_tables: node.table_name.iter().cloned().collect(),
+                    suggested_approach: "Run ANALYZE on affected tables to update statistics".to_string(),
+                });
+                break; // Only report once
+            }
+        }
+    }
+
+    // If no specific problems found but query is slow, add generic diagnosis
+    if problems.is_empty() && plan.total_time_ms > 100.0 {
+        problems.push(ProblemDiagnosis {
+            category: OptimizationCategory::Unknown,
+            severity: 0.2,
+            description: format!(
+                "Query takes {:.1}ms but no obvious bottleneck identified",
+                plan.total_time_ms
+            ),
+            affected_tables: vec![],
+            suggested_approach: "Review query structure and consider index coverage".to_string(),
+        });
     }
 
     // Sort by severity
@@ -279,6 +411,20 @@ pub fn generate_bottleneck_summary(plan: &ParsedPlan) -> String {
     summary.push_str("QUERY PLAN ANALYSIS:\n");
     summary.push_str(&format!("  Total Time: {:.2}ms (Planning: {:.2}ms, Execution: {:.2}ms)\n",
         plan.total_time_ms, plan.planning_time_ms, plan.execution_time_ms));
+
+    // Check for large sequential scans
+    let large_seq_scans = plan.has_seq_scan_on_large_table(1000);
+    if !large_seq_scans.is_empty() {
+        summary.push_str(&format!("\n  WARNING: {} sequential scan(s) on large tables detected!\n",
+            large_seq_scans.len()));
+    }
+
+    // Check for high filter ratios
+    let high_filter_nodes = plan.has_high_filter_ratio(0.5);
+    if !high_filter_nodes.is_empty() {
+        summary.push_str(&format!("  WARNING: {} node(s) with high filter ratio (>50% rows discarded)\n",
+            high_filter_nodes.len()));
+    }
 
     // Top 3 most expensive nodes
     let bottlenecks = plan.get_bottlenecks(3);
@@ -295,27 +441,43 @@ pub fn generate_bottleneck_summary(plan: &ParsedPlan) -> String {
             summary.push_str(&format!(": {:.2}ms ({:.1}%)", node_time, pct));
 
             if let Some(removed) = node.rows_removed_by_filter {
-                summary.push_str(&format!(" [filtered {} rows]", removed));
+                let total = node.actual_rows + removed;
+                let ratio = if total > 0 { (removed as f64 / total as f64) * 100.0 } else { 0.0 };
+                summary.push_str(&format!(" [filtered {} rows, {:.1}% discarded]", removed, ratio));
             }
             summary.push('\n');
 
             if let Some(ref filter) = node.filter {
                 summary.push_str(&format!("     Filter: {}\n", filter));
             }
+            if let Some(ref join_cond) = node.join_condition {
+                summary.push_str(&format!("     Join Cond: {}\n", join_cond));
+            }
         }
     }
 
-    // Diagnose specific problems
-    let problems = diagnose_problems(plan);
-    if !problems.is_empty() {
-        summary.push_str("\nIDENTIFIED ISSUES:\n");
-        for (i, prob) in problems.iter().take(3).enumerate() {
-            summary.push_str(&format!("  {}. [{}] {}\n",
-                i + 1,
-                format!("{:?}", prob.category).to_uppercase(),
-                prob.description
-            ));
-            summary.push_str(&format!("     -> {}\n", prob.suggested_approach));
+    // Also explicitly highlight any seq scans in joins
+    let seq_scan_in_joins: Vec<_> = plan.nodes.iter().enumerate()
+        .filter(|(_, n)| n.node_type == PlanNodeType::SeqScan && n.actual_rows > 10000)
+        .collect();
+
+    if !seq_scan_in_joins.is_empty() {
+        summary.push_str("\nCRITICAL - SEQUENTIAL SCANS IN JOINS:\n");
+        for (idx, node) in seq_scan_in_joins {
+            let table = node.table_name.as_deref().unwrap_or("unknown");
+            summary.push_str(&format!("  - Seq Scan on {} ({} rows)\n", table, node.actual_rows));
+
+            // Find parent join condition
+            for parent_idx in (0..idx).rev() {
+                let parent = &plan.nodes[parent_idx];
+                if parent.depth < node.depth {
+                    if let Some(ref cond) = parent.join_condition {
+                        summary.push_str(&format!("    Join Cond: {}\n", cond));
+                        summary.push_str(&format!("    SUGGESTION: Add index on join column for table '{}'\n", table));
+                    }
+                    break;
+                }
+            }
         }
     }
 

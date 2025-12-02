@@ -102,8 +102,14 @@ Strategy automatically transitions after 2 rounds without improvement.
 - `once_cell` - Lazy static initialization
 - `regex` - EXPLAIN plan parsing
 
+## Development Guidelines
+
+When proposing updates or upgrades to the codebase, always run `cargo run` with the current setup to verify that changes work properly before considering them complete. This ensures:
+- The optimizer still achieves meaningful improvements (e.g., ~90% on the test query)
+- No regressions in optimization quality
+- LLM prompts produce correct index/query suggestions
+
 ## Notes
 
 - All optimization attempts run inside rolled-back transactions to avoid side effects
-- Baseline has 1-second timeout; candidates use configured timeout (default 30s)
 - The `edition = "2024"` in Cargo.toml requires Rust nightly or recent stable

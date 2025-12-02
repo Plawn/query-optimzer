@@ -235,6 +235,7 @@ pub async fn get_query_plan(
     Ok(plan)
 }
 
+#[allow(dead_code)]
 pub async fn get_query_plan_json(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     sql: &str,

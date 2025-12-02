@@ -6,12 +6,33 @@ use async_openai::types::{
 };
 use std::sync::Arc;
 
-use crate::explain_parser::generate_bottleneck_summary;
+use crate::explain_parser::{diagnose_problems, generate_bottleneck_summary};
 use crate::types::{
     AppContext, CandidateResult, EnrichedSchema, FailureReason, LlmCandidate, LlmProposal,
     OptimizationHistory, OptimizationStrategy, ParsedPlan,
 };
 use crate::utils::extract_json;
+
+/// Generate diagnosis context for LLM
+fn generate_diagnosis_context(plan: &ParsedPlan) -> String {
+    let problems = diagnose_problems(plan);
+    if problems.is_empty() {
+        return String::new();
+    }
+
+    let mut output = String::from("\nDIAGNOSED ISSUES:\n");
+    for (i, prob) in problems.iter().take(3).enumerate() {
+        output.push_str(&format!(
+            "{}. [{:?}] (severity: {:.0}%) {}\n   Suggested: {}\n",
+            i + 1,
+            prob.category,
+            prob.severity * 100.0,
+            prob.description,
+            prob.suggested_approach
+        ));
+    }
+    output
+}
 
 const FEW_SHOT_EXAMPLES: &str = r#"
 EXAMPLE OPTIMIZATIONS:
@@ -46,6 +67,17 @@ EXAMPLE OPTIMIZATIONS:
    Problem: WHERE id IN (SELECT id FROM large_table WHERE ...)
    Solution: WHERE EXISTS (SELECT 1 FROM large_table WHERE large_table.id = main.id AND ...)
    Result: Early termination, faster for existence checks
+
+7. JOIN INDEX - Sequential scan on join column
+   Problem: Hash Join with Seq Scan on link_table (1M rows)
+            Hash Cond: (link.foreign_id = main.id)
+   Solution: CREATE INDEX idx_link_foreign_id ON link_table(foreign_id)
+   Result: Index Scan or Nested Loop with Index, 10x faster
+
+8. LARGE TABLE JOIN - Index on foreign key
+   Problem: Seq Scan on tag_feedback_link with Hash Cond: (tfl.feedback_id = f.id)
+   Solution: CREATE INDEX idx_tag_feedback_link_feedback_id ON tag_feedback_link(feedback_id)
+   Result: Enables index-based join strategy, dramatic improvement
 "#;
 
 pub async fn generate_candidates(
@@ -92,13 +124,25 @@ pub async fn generate_candidates(
         }
     }
 
-    // Generate plan analysis
-    let plan_analysis = if let Some(plan) = parsed_plan {
-        generate_bottleneck_summary(plan)
+    // Generate plan analysis with diagnosis
+    let (plan_analysis, diagnosis) = if let Some(plan) = parsed_plan {
+        (generate_bottleneck_summary(plan), generate_diagnosis_context(plan))
     } else if let Some(metrics) = &current_best.metrics {
-        format!("RAW PLAN:\n{}", &metrics.execution_plan[..metrics.execution_plan.len().min(3000)])
+        (format!("RAW PLAN:\n{}", &metrics.execution_plan[..metrics.execution_plan.len().min(3000)]), String::new())
     } else {
-        "Plan unavailable".to_string()
+        ("Plan unavailable".to_string(), String::new())
+    };
+
+    // Build skip list from history
+    let skip_types: Vec<String> = history.failed_types.iter()
+        .filter(|(opt_type, _)| history.should_skip(opt_type))
+        .map(|(opt_type, count)| format!("{:?} (failed {} times)", opt_type, count))
+        .collect();
+
+    let skip_guidance = if skip_types.is_empty() {
+        String::new()
+    } else {
+        format!("\nSKIP THESE APPROACHES (repeatedly failed):\n  - {}\n", skip_types.join("\n  - "))
     };
 
     let system_prompt = format!(
@@ -140,18 +184,21 @@ CRITICAL: Do NOT repeat failed approaches. Study the failures below.
 PERFORMANCE: {time:.2}ms average
 
 {plan_analysis}
-
+{diagnosis}
+{skip_guidance}
 FAILURES TO AVOID:
 {failures}
 
 TASK:
-Based on the bottleneck analysis above, propose 2 DIFFERENT optimization strategies.
+Based on the bottleneck analysis and diagnosed issues above, propose 2 DIFFERENT optimization strategies.
 Each should target a specific issue identified in the plan.
 If indexes haven't helped, try query rewrites. If rewrites haven't helped, try combined approaches.
 "#,
         sql = current_best.sql,
         time = current_best.metrics.as_ref().map(|m| m.average_time_ms).unwrap_or(0.0),
         plan_analysis = plan_analysis,
+        diagnosis = diagnosis,
+        skip_guidance = skip_guidance,
         failures = if failure_log.is_empty() { "None yet".to_string() } else { failure_log },
     );
 

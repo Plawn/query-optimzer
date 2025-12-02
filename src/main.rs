@@ -16,17 +16,17 @@ use std::{env, fs, sync::Arc};
 use tracing::{error, info, warn};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use crate::benchmark::benchmark_candidate;
+use crate::benchmark::{benchmark_candidate, benchmark_with_variations};
 use crate::config::{
     default_measure, default_rounds, default_timeout_sec, default_use_hypopg, default_warmup,
     AppConfig,
 };
 use crate::db::{get_checksum, get_enriched_schema};
-use crate::llm::{generate_candidates, generate_combined_candidates, generate_incremental_candidates};
+use crate::llm::generate_candidates;
 use crate::report::ReportGenerator;
 use crate::types::{
     AppContext, CandidateResult, LlmCandidate, OptimizationAttempt, OptimizationHistory,
-    OptimizationPhase, OptimizationStrategy,
+    OptimizationStrategy,
 };
 
 #[tokio::main]
@@ -90,7 +90,8 @@ async fn main() -> Result<()> {
         indexes: vec![],
         optimization_type: None,
     };
-    let mut best_result = benchmark_candidate(&ctx, &baseline_cand, None, None, 0, Some(1)).await?;
+    // Use configured timeout for baseline (not the 1-second limit)
+    let mut best_result = benchmark_candidate(&ctx, &baseline_cand, None, None, 0, None).await?;
 
     if !best_result.is_valid {
         error!("Baseline failed: {}", best_result.failure_reason);
@@ -117,9 +118,7 @@ async fn main() -> Result<()> {
     let mut history = OptimizationHistory::new();
     let mut strategy = OptimizationStrategy::new();
     let mut attempts_history: Vec<CandidateResult> = Vec::new();
-    let mut successful_attempts: Vec<CandidateResult> = Vec::new();
     let mut attempt_counter = 0;
-    let original_sql = config.query.clone();
 
     // --- OPTIMIZATION LOOP ---
     for round in 1..=config.max_rounds {
@@ -129,62 +128,15 @@ async fn main() -> Result<()> {
         let parsed_plan = best_result.metrics.as_ref()
             .and_then(|m| m.parsed_plan.as_ref());
 
-        // Generate candidates based on current phase
-        let candidates = match strategy.phase {
-            OptimizationPhase::IndexFocused | OptimizationPhase::QueryRewrite => {
-                // First try incremental (isolated) optimizations
-                if round <= 2 {
-                    match generate_incremental_candidates(&ctx, &schema, &best_result, parsed_plan).await {
-                        Ok(c) => c,
-                        Err(e) => {
-                            warn!("Incremental generation failed: {}", e);
-                            vec![]
-                        }
-                    }
-                } else {
-                    match generate_candidates(
-                        &ctx, &schema, &best_result, &attempts_history,
-                        parsed_plan, &history, &strategy
-                    ).await {
-                        Ok(c) => c,
-                        Err(e) => {
-                            error!("LLM Error: {}", e);
-                            continue;
-                        }
-                    }
-                }
-            }
-            OptimizationPhase::Combined => {
-                // Try combining successful optimizations
-                let successful_refs: Vec<&CandidateResult> = successful_attempts.iter().collect();
-                match generate_combined_candidates(&ctx, &schema, &original_sql, &successful_refs).await {
-                    Ok(c) if !c.is_empty() => c,
-                    _ => {
-                        // Fall back to regular generation
-                        match generate_candidates(
-                            &ctx, &schema, &best_result, &attempts_history,
-                            parsed_plan, &history, &strategy
-                        ).await {
-                            Ok(c) => c,
-                            Err(e) => {
-                                error!("LLM Error: {}", e);
-                                continue;
-                            }
-                        }
-                    }
-                }
-            }
-            OptimizationPhase::Aggressive => {
-                match generate_candidates(
-                    &ctx, &schema, &best_result, &attempts_history,
-                    parsed_plan, &history, &strategy
-                ).await {
-                    Ok(c) => c,
-                    Err(e) => {
-                        error!("LLM Error: {}", e);
-                        continue;
-                    }
-                }
+        // Generate candidates - use main generator for most rounds
+        let candidates = match generate_candidates(
+            &ctx, &schema, &best_result, &attempts_history,
+            parsed_plan, &history, &strategy
+        ).await {
+            Ok(c) => c,
+            Err(e) => {
+                error!("LLM Error: {}", e);
+                continue;
             }
         };
 
@@ -223,15 +175,10 @@ async fn main() -> Result<()> {
                 if m.average_time_ms < current_best_time {
                     let imp = result.improvement_pct.unwrap_or(0.0);
                     info!("    NEW BEST: {:.2}ms ({:+.1}% improvement)", m.average_time_ms, imp);
-                    best_result = result.clone();
+                    best_result = result;
                     round_improvement = Some(imp);
-                    successful_attempts.push(result);
                 } else {
                     info!("    Slower: {:.2}ms", m.average_time_ms);
-                    // Still track partially successful attempts
-                    if result.improvement_pct.unwrap_or(0.0) > -10.0 {
-                        successful_attempts.push(result);
-                    }
                 }
             } else {
                 warn!("    Failed: {}", result.failure_reason);
@@ -244,6 +191,41 @@ async fn main() -> Result<()> {
         // Log strategy transition
         if strategy.rounds_in_phase == 0 {
             info!("Transitioning to phase: {:?}", strategy.phase);
+        }
+    }
+
+    // --- PARAMETER VARIATION TESTING ---
+    // Test if the optimization is stable with different parameter values
+    if best_result.name != "Baseline" {
+        info!("Testing query stability with parameter variations...");
+
+        // Try to find date parameters in the query and test variations
+        let date_variations: Vec<(&str, &str)> = vec![
+            ("'2000-01-01'", "'2020-01-01'"),
+            ("'2030-01-01'", "'2025-01-01'"),
+        ];
+
+        let has_dates = best_result.sql.contains("2000-01-01") || best_result.sql.contains("2030-01-01");
+
+        if has_dates {
+            match benchmark_with_variations(&ctx, &best_result.sql, &date_variations, 5).await {
+                Ok(results) => {
+                    let stable = results.iter().all(|(_, time)| *time < f64::MAX);
+                    if stable {
+                        let times: Vec<f64> = results.iter().map(|(_, t)| *t).collect();
+                        let max_time = times.iter().cloned().fold(0.0, f64::max);
+                        let min_time = times.iter().cloned().fold(f64::MAX, f64::min);
+                        let variance = (max_time - min_time) / min_time * 100.0;
+
+                        if variance > 50.0 {
+                            warn!("Query performance varies significantly with different parameters ({:.1}% variance)", variance);
+                        } else {
+                            info!("Query performance is stable across parameter variations ({:.1}% variance)", variance);
+                        }
+                    }
+                }
+                Err(e) => warn!("Parameter variation test failed: {}", e),
+            }
         }
     }
 
