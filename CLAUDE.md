@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a Rust-based SQL query optimization tool that uses Azure OpenAI to iteratively improve PostgreSQL query performance. It benchmarks queries against a live database, validates semantic correctness via checksums, and generates markdown reports.
+A Rust-based SQL query optimization tool that uses Azure OpenAI to iteratively improve PostgreSQL query performance. It benchmarks queries against a live database, validates semantic correctness via checksums, and generates markdown reports.
 
 ## Build & Run Commands
 
@@ -44,20 +44,52 @@ Modular Rust application with clear separation of concerns:
 
 ```
 src/
-├── main.rs      # Entry point and orchestration
-├── config.rs    # AppConfig struct and defaults
-├── types.rs     # Data structures (BenchmarkMetrics, CandidateResult, LlmCandidate, AppContext)
-├── db.rs        # Database operations (schema extraction, query plans, checksums, HypoPG)
-├── benchmark.rs # Benchmark engine - executes queries, validates results, measures timing
-├── llm.rs       # Azure OpenAI integration - generates optimization candidates
-├── report.rs    # ReportGenerator - produces optimization_report.md
-└── utils.rs     # Utilities (JSON extraction, SQL cleaning, table name parsing)
+├── main.rs           # Entry point and optimization loop orchestration
+├── config.rs         # AppConfig struct and defaults
+├── types.rs          # Data structures:
+│                     #   - Schema types (ColumnStats, IndexStats, ForeignKey, etc.)
+│                     #   - EXPLAIN types (ParsedPlan, PlanNode, PlanNodeType)
+│                     #   - Problem diagnosis (OptimizationCategory, ProblemDiagnosis)
+│                     #   - Optimization tracking (OptimizationHistory, OptimizationStrategy)
+│                     #   - Core types (BenchmarkMetrics, CandidateResult, LlmCandidate)
+├── db.rs             # Database operations:
+│                     #   - get_enriched_schema() - collects column stats, index usage, FKs, constraints
+│                     #   - get_query_plan() - EXPLAIN ANALYZE
+│                     #   - get_checksum() - semantic validation
+│                     #   - check_hypothetical_utility() - HypoPG integration
+├── explain_parser.rs # EXPLAIN plan parsing:
+│                     #   - parse_explain_text() - extracts PlanNodes with costs/rows
+│                     #   - diagnose_problems() - identifies bottlenecks
+│                     #   - generate_bottleneck_summary() - LLM-friendly analysis
+├── benchmark.rs      # Benchmark engine - executes queries, validates results, measures timing
+├── llm.rs            # Azure OpenAI integration:
+│                     #   - generate_candidates() - main optimization suggestions
+│                     #   - generate_incremental_candidates() - isolated single-change tests
+│                     #   - generate_combined_candidates() - combines successful strategies
+├── report.rs         # Markdown report generation
+└── utils.rs          # Utilities (JSON extraction, SQL cleaning, table name parsing)
 ```
 
-Key flows:
-- **Benchmark Engine** (`benchmark.rs`) - Executes queries in rolled-back transactions, validates via row count + hash checksums, measures timing with warmup/measurement phases
-- **LLM Generator** (`llm.rs`) - Sends schema + current plan to Azure OpenAI, receives optimization proposals as JSON
-- **Schema Extractor** (`db.rs`) - Uses `sqlparser` AST to extract table names, fetches relevant schema/indexes from PostgreSQL
+## Optimization Strategy
+
+The optimizer uses a phased approach:
+
+1. **IndexFocused** - Start with index optimizations (composite, covering, partial)
+2. **QueryRewrite** - Move to query restructuring (subquery→JOIN, EXISTS vs IN)
+3. **Combined** - Combine successful strategies together
+4. **Aggressive** - Try more exotic optimizations
+
+Strategy automatically transitions after 2 rounds without improvement.
+
+## Key Features
+
+- **Enriched Schema Context**: Collects column cardinality, null percentages, index usage stats, foreign keys, and constraints
+- **EXPLAIN Parsing**: Extracts costs, actual times, rows, and identifies specific bottleneck nodes
+- **Problem Diagnosis**: Categorizes issues (MissingIndex, HighFilterRatio, ExpensiveSort, etc.)
+- **Few-Shot Examples**: Includes optimization patterns in LLM prompts
+- **Optimization History**: Tracks successful/failed strategies to guide future attempts
+- **Incremental Testing**: Tests isolated changes to identify which optimizations work
+- **Semantic Validation**: Verifies optimized queries return identical results via checksum
 
 ## Key Dependencies
 
@@ -67,9 +99,11 @@ Key flows:
 - `async-openai` - Azure OpenAI client
 - `tokio` - Async runtime
 - `tracing` - Structured logging
+- `once_cell` - Lazy static initialization
+- `regex` - EXPLAIN plan parsing
 
 ## Notes
 
 - All optimization attempts run inside rolled-back transactions to avoid side effects
-- Candidate SQL is validated for semantic equivalence using `count(*)` + `bit_xor(hashtext(...))` checksums
-- The `edition = "2024"` in Cargo.toml requires Rust nightly or a recent stable version
+- Baseline has 1-second timeout; candidates use configured timeout (default 30s)
+- The `edition = "2024"` in Cargo.toml requires Rust nightly or recent stable

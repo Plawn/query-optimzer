@@ -20,3 +20,4 @@ reqwest = "0.11"
 log = "0.4"
 sqlparser = "0.48" # NEW: For parsing table names
 sqlformat = "0.2"
+once_cell = "1.19"

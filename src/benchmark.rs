@@ -1,12 +1,38 @@
 use anyhow::Result;
 use regex::Regex;
+use once_cell::sync::Lazy;
 use std::sync::Arc;
 use std::time::Instant;
 use tracing::instrument;
 
 use crate::db::{check_hypothetical_utility, get_checksum, get_query_plan};
-use crate::types::{AppContext, BenchmarkMetrics, CandidateResult, FailureReason, LlmCandidate};
+use crate::explain_parser::parse_explain_text;
+use crate::types::{
+    AppContext, BenchmarkMetrics, CandidateResult, FailureReason, LlmCandidate, OptimizationType,
+};
 use crate::utils::clean_sql;
+
+// Pre-compiled regex for extracting table name from index definition
+static TABLE_FROM_INDEX: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)ON\s+([a-zA-Z0-9_.\x22]+)").unwrap()
+});
+
+/// Parse optimization type from string
+fn parse_optimization_type(s: Option<&str>) -> Option<OptimizationType> {
+    match s?.to_lowercase().as_str() {
+        "addindex" | "add_index" => Some(OptimizationType::AddIndex),
+        "addcoveringindex" | "add_covering_index" => Some(OptimizationType::AddCoveringIndex),
+        "addcompositeindex" | "add_composite_index" => Some(OptimizationType::AddCompositeIndex),
+        "addpartialindex" | "add_partial_index" => Some(OptimizationType::AddPartialIndex),
+        "rewritesubquery" | "rewrite_subquery" => Some(OptimizationType::RewriteSubquery),
+        "rewritejoin" | "rewrite_join" => Some(OptimizationType::RewriteJoin),
+        "changejoinorder" | "change_join_order" => Some(OptimizationType::ChangeJoinOrder),
+        "addlimit" | "add_limit" => Some(OptimizationType::AddLimit),
+        "useexists" | "use_exists" => Some(OptimizationType::UseExists),
+        "addmaterialization" | "add_materialization" => Some(OptimizationType::AddMaterialization),
+        other => Some(OptimizationType::Other(other.to_string())),
+    }
+}
 
 #[instrument(skip(ctx, candidate), fields(candidate = %candidate.name))]
 pub async fn benchmark_candidate(
@@ -19,6 +45,9 @@ pub async fn benchmark_candidate(
 ) -> Result<CandidateResult> {
     let timeout = timeout_sec.unwrap_or(ctx.config.bench_timeout_sec);
     let clean_sql_str = clean_sql(&candidate.sql);
+
+    let optimization_type = parse_optimization_type(candidate.optimization_type.as_deref());
+
     let mut res = CandidateResult {
         id: attempt_id,
         name: candidate.name.clone(),
@@ -29,6 +58,7 @@ pub async fn benchmark_candidate(
         is_valid: false,
         failure_reason: FailureReason::None,
         improvement_pct: None,
+        optimization_type,
     };
 
     // 1. HypoPG Check
@@ -70,10 +100,7 @@ pub async fn benchmark_candidate(
             }
         }
         // Try to analyze table for stats update
-        if let Some(caps) = Regex::new(r"(?i)ON\s+([a-zA-Z0-9_.\x22]+)")
-            .unwrap()
-            .captures(idx_sql)
-        {
+        if let Some(caps) = TABLE_FROM_INDEX.captures(idx_sql) {
             let _ = sqlx::query(&format!("ANALYZE {}", &caps[1]))
                 .execute(&mut *tx)
                 .await;
@@ -84,10 +111,13 @@ pub async fn benchmark_candidate(
     let (cnt, hash) = match get_checksum(&mut tx, &clean_sql_str).await {
         Ok(v) => v,
         Err(e) => {
-            res.failure_reason = if e.to_string().contains("syntax") {
-                FailureReason::Syntax(e.to_string())
+            let err_str = e.to_string();
+            res.failure_reason = if err_str.contains("syntax") {
+                FailureReason::Syntax(err_str)
+            } else if err_str.contains("timeout") || err_str.contains("canceling statement") {
+                FailureReason::Timeout
             } else {
-                FailureReason::Runtime(e.to_string())
+                FailureReason::Runtime(err_str)
             };
             return Ok(res);
         }
@@ -96,7 +126,7 @@ pub async fn benchmark_candidate(
     if let Some((base_cnt, base_hash)) = baseline_targets {
         if cnt != base_cnt || hash != base_hash {
             res.failure_reason = FailureReason::Logic(format!(
-                "Data Mismatch! Got {} rows, expected {}",
+                "Data Mismatch! Got {} rows (expected {}), hash differs",
                 cnt, base_cnt
             ));
             return Ok(res);
@@ -108,18 +138,32 @@ pub async fn benchmark_candidate(
         .await
         .unwrap_or_else(|_| "Plan Failed".into());
 
+    // Parse the plan for analysis
+    let parsed_plan = parse_explain_text(&plan);
+
+    // Warmup runs
     for _ in 0..ctx.config.warmup_runs {
         let _ = sqlx::query(&clean_sql_str).fetch_all(&mut *tx).await;
     }
 
+    // Measurement runs
     let mut durations = Vec::new();
     for _ in 0..ctx.config.measure_runs {
         let t0 = Instant::now();
-        if let Err(e) = sqlx::query(&clean_sql_str).fetch_all(&mut *tx).await {
-            res.failure_reason = FailureReason::Runtime(e.to_string());
-            return Ok(res);
+        match sqlx::query(&clean_sql_str).fetch_all(&mut *tx).await {
+            Ok(_) => {
+                durations.push(t0.elapsed().as_secs_f64() * 1000.0);
+            }
+            Err(e) => {
+                let err_str = e.to_string();
+                res.failure_reason = if err_str.contains("timeout") || err_str.contains("canceling") {
+                    FailureReason::Timeout
+                } else {
+                    FailureReason::Runtime(err_str)
+                };
+                return Ok(res);
+            }
         }
-        durations.push(t0.elapsed().as_secs_f64() * 1000.0);
     }
 
     tx.rollback().await?;
@@ -137,8 +181,43 @@ pub async fn benchmark_candidate(
         min_time_ms: *durations.first().unwrap_or(&0.0),
         max_time_ms: *durations.last().unwrap_or(&0.0),
         execution_plan: plan,
+        parsed_plan: Some(parsed_plan),
         rows_returned: cnt,
     });
 
     Ok(res)
+}
+
+/// Benchmark with different parameter values to test plan stability
+pub async fn benchmark_with_variations(
+    ctx: &Arc<AppContext>,
+    sql: &str,
+    param_variations: &[(&str, &str)], // (placeholder, new_value)
+    timeout_sec: u64,
+) -> Result<Vec<(String, f64)>> {
+    let mut results = Vec::new();
+
+    for (placeholder, value) in param_variations {
+        let varied_sql = sql.replace(placeholder, value);
+        let mut tx = ctx.pool.begin().await?;
+
+        let _ = sqlx::query(&format!("SET LOCAL statement_timeout = '{}'", timeout_sec * 1000))
+            .execute(&mut *tx)
+            .await;
+
+        let start = Instant::now();
+        match sqlx::query(&varied_sql).fetch_all(&mut *tx).await {
+            Ok(_) => {
+                let elapsed = start.elapsed().as_secs_f64() * 1000.0;
+                results.push((value.to_string(), elapsed));
+            }
+            Err(_) => {
+                results.push((value.to_string(), f64::MAX));
+            }
+        }
+
+        tx.rollback().await?;
+    }
+
+    Ok(results)
 }
