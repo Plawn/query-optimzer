@@ -1,11 +1,11 @@
 # ⚡ SQL Optimization Report
-**Date:** 2025-12-03 10:14:13
+**Date:** 2025-12-03 10:49:44
 **Total Iterations:** 28
 
 ## 🏆 Best Optimization Strategy
-**Strategy Name:** Composite Index on Tag Feedback Link
-- **Average Time:** `24.6277 ms`
-- **Speedup:** `10.13x` faster
+**Strategy Name:** Add Index on Tag Feedback Link Feedback ID
+- **Average Time:** `22.2852 ms`
+- **Speedup:** `13.62x` faster
 
 ### Optimized SQL
 ```sql
@@ -65,6 +65,123 @@ CREATE INDEX idx_tag_feedback_link_feedback_id ON tag_feedback_link(feedback_id)
 ```
 DATABASE SCHEMA:
 
+TABLE: processed_feedback (Rows: ~232469, Size: 37 MB)
+  Columns:
+    - feeling integer NULL (5 distinct, 61.9% nulls))
+    - feedback_id bigint NULL (79.3% unique))
+    - id bigint NOT NULL (100.0% unique))
+    - project_id bigint NULL (115 distinct))
+  Indexes:
+    - processed_feedback_pkey [scans: 2263775, tuples: 56595628]
+      CREATE UNIQUE INDEX processed_feedback_pkey ON public.processed_feedback USING btree (id)
+    - idx_processed_feedback_id_feedback [scans: 52751, tuples: 52752]
+      CREATE INDEX idx_processed_feedback_id_feedback ON public.processed_feedback USING btree (id, feedback_id)
+    - idx8yif864mvs1wcau23awh2227r [scans: 1244, tuples: 32400846]
+      CREATE INDEX idx8yif864mvs1wcau23awh2227r ON public.processed_feedback USING btree (project_id)
+    - idx_processed_feedback_project_id_id [scans: 1085, tuples: 18384294]
+      CREATE INDEX idx_processed_feedback_project_id_id ON public.processed_feedback USING btree (project_id, id)
+  Foreign Keys:
+    - processed_feedback.feedback_id -> feedback.id
+    - processed_feedback.project_id -> project.id
+  Constraints:
+    - processed_feedback_pkey (PRIMARY KEY): PRIMARY KEY (id)
+
+TABLE: tag_feedback_link (Rows: ~990294, Size: 81 MB)
+  Columns:
+    - feedback_id bigint NULL (95907 distinct))
+    - id bigint NOT NULL (100.0% unique))
+    - tag_id bigint NULL (2265 distinct))
+  Indexes:
+    - idx_tag_id_timeline [scans: 1434, tuples: 1434]
+      CREATE INDEX idx_tag_id_timeline ON public.tag_feedback_link USING btree (tag_id)
+    - tag_feedback_link_pkey [UNUSED]
+      CREATE UNIQUE INDEX tag_feedback_link_pkey ON public.tag_feedback_link USING btree (id)
+  Foreign Keys:
+    - tag_feedback_link.tag_id -> tag.id
+    - tag_feedback_link.feedback_id -> processed_feedback.id
+  Constraints:
+    - tag_feedback_link_pkey (PRIMARY KEY): PRIMARY KEY (id)
+
+TABLE: feedback (Rows: ~280377, Size: 106 MB)
+  Columns:
+    - date timestamp with time zone NULL (12902 distinct, 0.0% nulls))
+    - id bigint NOT NULL (100.0% unique))
+    - source_id bigint NULL (228 distinct))
+    - content character varying NULL (42.0% unique))
+    - external_id character varying NULL (23.7% unique, 68.3% nulls))
+    - external_user_id character varying NULL (1378 distinct, 98.9% nulls))
+    - created_at timestamp with time zone NULL (62.2% unique, 37.8% nulls))
+    - rating integer NULL (6 distinct, 49.7% nulls))
+  Indexes:
+    - idx_f_id_date [scans: 55731207, tuples: 55731207]
+      CREATE INDEX idx_f_id_date ON public.feedback USING btree (id, date)
+    - source_feedback_index [scans: 26641938, tuples: 25813336733]
+      CREATE INDEX source_feedback_index ON public.feedback USING btree (source_id)
+    - feedback_pkey [scans: 1136380, tuples: 1136380]
+      CREATE UNIQUE INDEX feedback_pkey ON public.feedback USING btree (id)
+    - idxb5cewwhe0gnfy9548i6k9ri74 [scans: 20848, tuples: 3995241]
+      CREATE INDEX idxb5cewwhe0gnfy9548i6k9ri74 ON public.feedback USING btree (source_id, date)
+    - idx_my_feedback_date [scans: 1252, tuples: 1252]
+      CREATE INDEX idx_my_feedback_date ON public.feedback USING btree (date)
+    - idx_feedback_source [UNUSED]
+      CREATE INDEX idx_feedback_source ON public.feedback USING btree (source_id)
+    - idx_feedback_source_id [UNUSED]
+      CREATE INDEX idx_feedback_source_id ON public.feedback USING btree (source_id)
+    - feedback_source_id_idx [UNUSED]
+      CREATE INDEX feedback_source_id_idx ON public.feedback USING btree (source_id)
+    - date_index [UNUSED]
+      CREATE INDEX date_index ON public.feedback USING btree (date)
+  Foreign Keys:
+    - feedback.source_id -> source.id
+  Constraints:
+    - feedback_pkey (PRIMARY KEY): PRIMARY KEY (id)
+
+TABLE: filter (Rows: ~589, Size: 0 MB)
+  Columns:
+    - auto boolean NOT NULL (2 distinct))
+    - journey boolean NOT NULL (2 distinct))
+    - company_id bigint NULL (11.1% unique))
+    - id bigint NOT NULL (100.0% unique))
+    - description character varying NULL (37.0% unique, 58.9% nulls))
+    - name character varying NULL (64.3% unique))
+    - created_at timestamp with time zone NULL (74.2% unique, 25.1% nulls))
+    - kind character varying NULL (2 distinct, 44.9% nulls))
+    - parent_source_id bigint NULL (53 distinct, 73.2% nulls))
+    - critical boolean NOT NULL (2 distinct))
+    - updated_at timestamp with time zone NULL (0.2% unique, 99.8% nulls))
+  Indexes:
+    - filter_pkey [scans: 893750994, tuples: 893750994]
+      CREATE UNIQUE INDEX filter_pkey ON public.filter USING btree (id)
+  Foreign Keys:
+    - filter.parent_source_id -> source.id
+    - filter.company_id -> company.id
+  Constraints:
+    - filter_kind_check (CHECK): CHECK (((kind)::text = ANY (ARRAY[('Project'::character varying)::text, ('Wide'::character varying)::text])))
+    - filter_pkey (PRIMARY KEY): PRIMARY KEY (id)
+
+TABLE: tag (Rows: ~16498, Size: 2 MB)
+  Columns:
+    - order_number integer NULL (67 distinct))
+    - filter_id bigint NULL (537 distinct))
+    - id bigint NOT NULL (100.0% unique))
+    - description text NULL (28.7% unique))
+    - name character varying NULL (72.2% unique))
+    - created_at timestamp with time zone NULL (71.5% unique, 28.5% nulls))
+    - icon text NULL (0.0% unique, 100.0% nulls))
+    - pretty_description text NULL (2 distinct, 100.0% nulls))
+    - updated_at timestamp with time zone NULL (0 distinct, 100.0% nulls))
+  Indexes:
+    - tag_pkey [scans: 907946713, tuples: 907946713]
+      CREATE UNIQUE INDEX tag_pkey ON public.tag USING btree (id)
+    - idx_tag_filter_id [scans: 17337, tuples: 86071]
+      CREATE INDEX idx_tag_filter_id ON public.tag USING btree (filter_id)
+    - idxo7qciidj8x4q0vb0omd2atchr [scans: 8851, tuples: 47260]
+      CREATE INDEX idxo7qciidj8x4q0vb0omd2atchr ON public.tag USING btree (filter_id)
+  Foreign Keys:
+    - tag.filter_id -> filter.id
+  Constraints:
+    - tag_pkey (PRIMARY KEY): PRIMARY KEY (id)
+
 TABLE: insight (Rows: ~516983, Size: 2876 MB)
   Columns:
     - level integer NOT NULL (3 distinct))
@@ -86,25 +203,25 @@ TABLE: insight (Rows: ~516983, Size: 2876 MB)
     - intensity integer NULL (0 distinct, 100.0% nulls))
     - requires_update boolean NULL (2 distinct))
   Indexes:
-    - insight_id_date_idx [scans: 1029249305, tuples: 1029326656]
+    - insight_id_date_idx [scans: 1033162889, tuples: 1033240240]
       CREATE INDEX insight_id_date_idx ON public.insight USING btree (id, date)
-    - idx_insight_feedback_id [scans: 56460972, tuples: 421981554]
+    - idx_insight_feedback_id [scans: 56684705, tuples: 493173846]
       CREATE INDEX idx_insight_feedback_id ON public.insight USING btree (feedback_id)
     - insight_pkey [scans: 1187418, tuples: 1195748]
       CREATE UNIQUE INDEX insight_pkey ON public.insight USING btree (id)
     - idx_insight_level0_id [scans: 902077, tuples: 900079]
       CREATE INDEX idx_insight_level0_id ON public.insight USING btree (id) WHERE (level = 0)
-    - idx_insight_project_date_level [scans: 555374, tuples: 41814572548]
+    - idx_insight_project_date_level [scans: 557486, tuples: 41903644036]
       CREATE INDEX idx_insight_project_date_level ON public.insight USING btree (project_id, date, level)
     - idx_insight_id_level [scans: 341460, tuples: 297101]
       CREATE INDEX idx_insight_id_level ON public.insight USING btree (id, level)
     - idx_insight_project_level [scans: 9702, tuples: 1124391273]
       CREATE INDEX idx_insight_project_level ON public.insight USING btree (project_id, level)
-    - idx25fe47s30q69xd58oi1fjjxed [scans: 9286, tuples: 9286]
+    - idx25fe47s30q69xd58oi1fjjxed [scans: 9306, tuples: 9306]
       CREATE INDEX idx25fe47s30q69xd58oi1fjjxed ON public.insight USING btree (date)
     - idx_insight_project_id_insight_type_id [scans: 6196, tuples: 204291717]
       CREATE INDEX idx_insight_project_id_insight_type_id ON public.insight USING btree (project_id, insight_type_id)
-    - idxkjxs66bfab1neucgy87obopx1 [scans: 5408, tuples: 294670901]
+    - idxkjxs66bfab1neucgy87obopx1 [scans: 5448, tuples: 296856481]
       CREATE INDEX idxkjxs66bfab1neucgy87obopx1 ON public.insight USING btree (project_id, level)
     - idx_insight_project_level_id [scans: 797, tuples: 1482816]
       CREATE INDEX idx_insight_project_level_id ON public.insight USING btree (project_id, level, id)
@@ -132,169 +249,52 @@ TABLE: insight (Rows: ~516983, Size: 2876 MB)
   Constraints:
     - insight_pkey (PRIMARY KEY): PRIMARY KEY (id)
 
-TABLE: feedback (Rows: ~280377, Size: 106 MB)
-  Columns:
-    - date timestamp with time zone NULL (12902 distinct, 0.0% nulls))
-    - id bigint NOT NULL (100.0% unique))
-    - source_id bigint NULL (228 distinct))
-    - content character varying NULL (42.0% unique))
-    - external_id character varying NULL (23.7% unique, 68.3% nulls))
-    - external_user_id character varying NULL (1378 distinct, 98.9% nulls))
-    - created_at timestamp with time zone NULL (62.2% unique, 37.8% nulls))
-    - rating integer NULL (6 distinct, 49.7% nulls))
-  Indexes:
-    - idx_f_id_date [scans: 55520073, tuples: 55520073]
-      CREATE INDEX idx_f_id_date ON public.feedback USING btree (id, date)
-    - source_feedback_index [scans: 26541781, tuples: 25716161002]
-      CREATE INDEX source_feedback_index ON public.feedback USING btree (source_id)
-    - feedback_pkey [scans: 1082573, tuples: 1082573]
-      CREATE UNIQUE INDEX feedback_pkey ON public.feedback USING btree (id)
-    - idxb5cewwhe0gnfy9548i6k9ri74 [scans: 20728, tuples: 3995121]
-      CREATE INDEX idxb5cewwhe0gnfy9548i6k9ri74 ON public.feedback USING btree (source_id, date)
-    - idx_my_feedback_date [scans: 1044, tuples: 1044]
-      CREATE INDEX idx_my_feedback_date ON public.feedback USING btree (date)
-    - idx_feedback_source [UNUSED]
-      CREATE INDEX idx_feedback_source ON public.feedback USING btree (source_id)
-    - idx_feedback_source_id [UNUSED]
-      CREATE INDEX idx_feedback_source_id ON public.feedback USING btree (source_id)
-    - feedback_source_id_idx [UNUSED]
-      CREATE INDEX feedback_source_id_idx ON public.feedback USING btree (source_id)
-    - date_index [UNUSED]
-      CREATE INDEX date_index ON public.feedback USING btree (date)
-  Foreign Keys:
-    - feedback.source_id -> source.id
-  Constraints:
-    - feedback_pkey (PRIMARY KEY): PRIMARY KEY (id)
-
-TABLE: tag (Rows: ~16498, Size: 2 MB)
-  Columns:
-    - order_number integer NULL (67 distinct))
-    - filter_id bigint NULL (537 distinct))
-    - id bigint NOT NULL (100.0% unique))
-    - description text NULL (28.7% unique))
-    - name character varying NULL (72.2% unique))
-    - created_at timestamp with time zone NULL (71.5% unique, 28.5% nulls))
-    - icon text NULL (0.0% unique, 100.0% nulls))
-    - pretty_description text NULL (2 distinct, 100.0% nulls))
-    - updated_at timestamp with time zone NULL (0 distinct, 100.0% nulls))
-  Indexes:
-    - tag_pkey [scans: 904506961, tuples: 904506961]
-      CREATE UNIQUE INDEX tag_pkey ON public.tag USING btree (id)
-    - idx_tag_filter_id [scans: 17337, tuples: 86071]
-      CREATE INDEX idx_tag_filter_id ON public.tag USING btree (filter_id)
-    - idxo7qciidj8x4q0vb0omd2atchr [scans: 8529, tuples: 46938]
-      CREATE INDEX idxo7qciidj8x4q0vb0omd2atchr ON public.tag USING btree (filter_id)
-  Foreign Keys:
-    - tag.filter_id -> filter.id
-  Constraints:
-    - tag_pkey (PRIMARY KEY): PRIMARY KEY (id)
-
-TABLE: processed_feedback (Rows: ~232469, Size: 37 MB)
-  Columns:
-    - feeling integer NULL (5 distinct, 61.9% nulls))
-    - feedback_id bigint NULL (79.3% unique))
-    - id bigint NOT NULL (100.0% unique))
-    - project_id bigint NULL (115 distinct))
-  Indexes:
-    - processed_feedback_pkey [scans: 2255255, tuples: 56382628]
-      CREATE UNIQUE INDEX processed_feedback_pkey ON public.processed_feedback USING btree (id)
-    - idx_processed_feedback_id_feedback [scans: 52107, tuples: 52108]
-      CREATE INDEX idx_processed_feedback_id_feedback ON public.processed_feedback USING btree (id, feedback_id)
-    - idx_processed_feedback_project_id_id [scans: 997, tuples: 18374614]
-      CREATE INDEX idx_processed_feedback_project_id_id ON public.processed_feedback USING btree (project_id, id)
-    - idx8yif864mvs1wcau23awh2227r [scans: 912, tuples: 23687174]
-      CREATE INDEX idx8yif864mvs1wcau23awh2227r ON public.processed_feedback USING btree (project_id)
-  Foreign Keys:
-    - processed_feedback.feedback_id -> feedback.id
-    - processed_feedback.project_id -> project.id
-  Constraints:
-    - processed_feedback_pkey (PRIMARY KEY): PRIMARY KEY (id)
-
-TABLE: tag_feedback_link (Rows: ~990294, Size: 81 MB)
-  Columns:
-    - feedback_id bigint NULL (95907 distinct))
-    - id bigint NOT NULL (100.0% unique))
-    - tag_id bigint NULL (2265 distinct))
-  Indexes:
-    - idx_tag_id_timeline [scans: 1166, tuples: 1166]
-      CREATE INDEX idx_tag_id_timeline ON public.tag_feedback_link USING btree (tag_id)
-    - tag_feedback_link_pkey [UNUSED]
-      CREATE UNIQUE INDEX tag_feedback_link_pkey ON public.tag_feedback_link USING btree (id)
-  Foreign Keys:
-    - tag_feedback_link.tag_id -> tag.id
-    - tag_feedback_link.feedback_id -> processed_feedback.id
-  Constraints:
-    - tag_feedback_link_pkey (PRIMARY KEY): PRIMARY KEY (id)
-
-TABLE: filter (Rows: ~589, Size: 0 MB)
-  Columns:
-    - auto boolean NOT NULL (2 distinct))
-    - journey boolean NOT NULL (2 distinct))
-    - company_id bigint NULL (11.1% unique))
-    - id bigint NOT NULL (100.0% unique))
-    - description character varying NULL (37.0% unique, 58.9% nulls))
-    - name character varying NULL (64.3% unique))
-    - created_at timestamp with time zone NULL (74.2% unique, 25.1% nulls))
-    - kind character varying NULL (2 distinct, 44.9% nulls))
-    - parent_source_id bigint NULL (53 distinct, 73.2% nulls))
-    - critical boolean NOT NULL (2 distinct))
-    - updated_at timestamp with time zone NULL (0.2% unique, 99.8% nulls))
-  Indexes:
-    - filter_pkey [scans: 890359226, tuples: 890359226]
-      CREATE UNIQUE INDEX filter_pkey ON public.filter USING btree (id)
-  Foreign Keys:
-    - filter.parent_source_id -> source.id
-    - filter.company_id -> company.id
-  Constraints:
-    - filter_kind_check (CHECK): CHECK (((kind)::text = ANY (ARRAY[('Project'::character varying)::text, ('Wide'::character varying)::text])))
-    - filter_pkey (PRIMARY KEY): PRIMARY KEY (id)
-
 
 ```
 </details>
 
 ## 🏁 Baseline
-- **Time:** 249.55 ms
+- **Time:** 303.57 ms
 <details><summary>Baseline Plan</summary>
 
 ```text
-Limit  (cost=30869.85..30934.29 rows=100 width=270) (actual time=437.806..453.346 rows=100 loops=1)
+Limit  (cost=30869.85..30934.29 rows=100 width=270) (actual time=274.430..287.780 rows=100 loops=1)
   Buffers: shared hit=98318
-  ->  Unique  (cost=30869.85..193236.46 rows=251969 width=270) (actual time=437.805..453.332 rows=100 loops=1)
+  ->  Unique  (cost=30869.85..193236.46 rows=251969 width=270) (actual time=274.429..287.769 rows=100 loops=1)
         Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=30869.85..192606.53 rows=251969 width=270) (actual time=437.804..453.250 rows=100 loops=1)
+        ->  GroupAggregate  (cost=30869.85..192606.53 rows=251969 width=270) (actual time=274.428..287.735 rows=100 loops=1)
               Group Key: f.id, raw_f.content, raw_f.date
               Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=30869.85..183787.62 rows=251969 width=346) (actual time=437.771..447.692 rows=1802 loops=1)
+              ->  Incremental Sort  (cost=30869.85..183787.62 rows=251969 width=346) (actual time=274.395..282.958 rows=1802 loops=1)
                     Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
                     Presorted Key: f.id
                     Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
                     Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
                     Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=30868.86..176078.79 rows=251969 width=346) (actual time=437.486..444.280 rows=1824 loops=1)
+                    ->  Nested Loop  (cost=30868.86..176078.79 rows=251969 width=346) (actual time=274.149..280.060 rows=1824 loops=1)
                           Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=30868.58..169626.95 rows=251969 width=327) (actual time=437.451..439.675 rows=1824 loops=1)
+                          ->  Nested Loop  (cost=30868.58..169626.95 rows=251969 width=327) (actual time=274.122..276.064 rows=1824 loops=1)
                                 Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251969 width=303) (actual time=437.431..438.980 rows=1824 loops=1)
+                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251969 width=303) (actual time=274.103..275.401 rows=1824 loops=1)
                                       Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=437.328..437.923 rows=1824 loops=1)
+                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=274.019..274.524 rows=1824 loops=1)
                                             Merge Cond: (i.feedback_id = f.id)
                                             Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.018..59.890 rows=172844 loops=1)
+                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.009..66.711 rows=172844 loops=1)
                                                   Buffers: shared hit=90340
-                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=368.684..368.835 rows=1894 loops=1)
+                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=198.352..198.476 rows=1894 loops=1)
                                                   Sort Key: f.id
                                                   Sort Method: quicksort  Memory: 18053kB
                                                   Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=71.269..310.604 rows=254053 loops=1)
+                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=18.862..158.519 rows=254053 loops=1)
                                                         Hash Cond: (tfl.feedback_id = f.id)
                                                         Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.009..90.135 rows=990294 loops=1)
+                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.006..48.891 rows=990294 loops=1)
                                                               Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=28.348..28.349 rows=26246 loops=1)
+                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=7.088..7.088 rows=26246 loops=1)
                                                               Buckets: 32768  Batches: 1  Memory Usage: 1487kB
                                                               Buffers: shared hit=599
-                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.010..25.316 rows=26246 loops=1)
+                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.008..3.555 rows=26246 loops=1)
                                                                     Index Cond: (project_id = 1401)
                                                                     Buffers: shared hit=599
                                       ->  Memoize  (cost=0.43..1.94 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
@@ -324,154 +324,16 @@ Limit  (cost=30869.85..30934.29 rows=100 width=270) (actual time=437.806..453.34
                                       Buffers: shared hit=42
 Planning:
   Buffers: shared hit=80
-Planning Time: 33.694 ms
-Execution Time: 454.627 ms
+Planning Time: 1.735 ms
+Execution Time: 288.896 ms
 ```
 </details>
 
 ## 📝 Iteration Log
-### ⚠️ Round 1: Index on Processed Feedback Project ID
+### ✅ Round 1: Add Index on Feedback Date
 
 **🧠 LLM Analysis:**
-> The query filters on 'f.project_id = 1401'. Adding an index on 'project_id' in 'processed_feedback' can speed up the filtering process.
-
-**Proposed Strategy:**
-<details><summary>Show SQL & Indexes</summary>
-
-**SQL:**
-```sql
-SELECT
-  DISTINCT ON (f.id) f.id AS feedback_id,
-  raw_f.date AS raw_date,
-  raw_f.content AS raw_content,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      filter.id,
-      'name',
-      filter.name,
-      'tags',
-      jsonb_build_object('id', t.id, 'name', t.name)
-    )
-  ) AS filters,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      i.id,
-      'name',
-      i.long_description,
-      'type',
-      i.insight_type_id
-    )
-  ) AS insights
-FROM
-  processed_feedback f
-  JOIN feedback raw_f ON f.feedback_id = raw_f.id
-  JOIN insight i ON i.feedback_id = f.id
-  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
-  JOIN tag t ON t.id = tfl.tag_id
-  JOIN filter filter ON filter.id = t.filter_id
-WHERE
-  f.project_id = 1401
-  AND raw_f.date >= '2000-01-01' :: date
-  AND raw_f.date <= '2030-01-01' :: date
-GROUP BY
-  f.id,
-  raw_f.content,
-  raw_f.date
-ORDER BY
-  f.id
-LIMIT
-  100
-```
-
-**Indexes:**
-```sql
-CREATE INDEX idx_processed_feedback_project_id ON processed_feedback(project_id);
-```
-</details>
-
-**Result:** <span style='color:orange'>Avg: 253.00ms (Improvement: -1.38%)</span>
-<details><summary>Execution Plan</summary>
-
-```text
-Limit  (cost=30693.73..30758.88 rows=100 width=270) (actual time=268.303..281.761 rows=100 loops=1)
-  Buffers: shared hit=98318
-  ->  Unique  (cost=30693.73..192662.86 rows=248612 width=270) (actual time=268.302..281.750 rows=100 loops=1)
-        Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=30693.73..192041.33 rows=248612 width=270) (actual time=268.301..281.717 rows=100 loops=1)
-              Group Key: f.id, raw_f.content, raw_f.date
-              Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=30693.73..183339.91 rows=248612 width=346) (actual time=268.267..276.771 rows=1802 loops=1)
-                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
-                    Presorted Key: f.id
-                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
-                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
-                    Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=30692.74..175664.66 rows=248612 width=346) (actual time=268.017..273.842 rows=1824 loops=1)
-                          Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=30692.45..169296.65 rows=248612 width=327) (actual time=267.987..269.860 rows=1824 loops=1)
-                                Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=30692.16..162388.21 rows=248612 width=303) (actual time=267.968..269.216 rows=1824 loops=1)
-                                      Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=30691.72..105492.17 rows=250469 width=113) (actual time=267.880..268.382 rows=1824 loops=1)
-                                            Merge Cond: (i.feedback_id = f.id)
-                                            Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.008..57.036 rows=172844 loops=1)
-                                                  Buffers: shared hit=90340
-                                            ->  Sort  (cost=30690.66..30972.22 rows=112627 width=32) (actual time=202.469..202.606 rows=1894 loops=1)
-                                                  Sort Key: f.id
-                                                  Sort Method: quicksort  Memory: 18053kB
-                                                  Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1951.07..21240.58 rows=112627 width=32) (actual time=18.108..161.241 rows=254053 loops=1)
-                                                        Hash Cond: (tfl.feedback_id = f.id)
-                                                        Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.005..49.206 rows=990294 loops=1)
-                                                              Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1620.59..1620.59 rows=26439 width=16) (actual time=6.887..6.888 rows=26246 loops=1)
-                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
-                                                              Buffers: shared hit=599
-                                                              ->  Index Scan using idx_processed_feedback_project_id on processed_feedback f  (cost=0.29..1620.59 rows=26439 width=16) (actual time=0.008..3.939 rows=26246 loops=1)
-                                                                    Index Cond: (project_id = 1401)
-                                                                    Buffers: shared hit=599
-                                      ->  Memoize  (cost=0.43..1.96 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
-                                            Cache Key: f.feedback_id
-                                            Cache Mode: logical
-                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
-                                            Buffers: shared hit=412
-                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.95 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
-                                                  Index Cond: (id = f.feedback_id)
-                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
-                                                  Buffers: shared hit=412
-                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
-                                      Cache Key: tfl.tag_id
-                                      Cache Mode: logical
-                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
-                                      Buffers: shared hit=138
-                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
-                                            Index Cond: (id = tfl.tag_id)
-                                            Buffers: shared hit=138
-                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
-                                Cache Key: t.filter_id
-                                Cache Mode: logical
-                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
-                                Buffers: shared hit=42
-                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
-                                      Index Cond: (id = t.filter_id)
-                                      Buffers: shared hit=42
-Planning:
-  Buffers: shared hit=84
-Planning Time: 1.616 ms
-Execution Time: 282.899 ms
-```
-</details>
-
----
-
-### ✅ Round 2: Composite Index on Feedback Date
-
-**🧠 LLM Analysis:**
-> The query filters on 'raw_f.date' range. A composite index on 'date' in 'feedback' can improve filtering efficiency.
+> The query filters on raw_f.date, but the existing indexes do not cover this column alone. Adding an index on feedback.date will speed up the filtering process.
 
 **Proposed Strategy:**
 <details><summary>Show SQL & Indexes</summary>
@@ -529,55 +391,55 @@ CREATE INDEX idx_feedback_date ON feedback(date);
 ```
 </details>
 
-**Result:** <span style='color:green'>Avg: 221.66ms (Improvement: +11.18%)</span>
+**Result:** <span style='color:green'>Avg: 256.73ms (Improvement: +15.43%)</span>
 <details><summary>Execution Plan</summary>
 
 ```text
-Limit  (cost=30869.85..30934.30 rows=100 width=271) (actual time=303.212..318.339 rows=100 loops=1)
+Limit  (cost=30869.85..30934.31 rows=100 width=273) (actual time=394.987..408.716 rows=100 loops=1)
   Buffers: shared hit=98318
-  ->  Unique  (cost=30869.85..193234.31 rows=251947 width=271) (actual time=303.211..318.326 rows=100 loops=1)
+  ->  Unique  (cost=30869.85..193228.95 rows=251892 width=273) (actual time=394.985..408.705 rows=100 loops=1)
         Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=30869.85..192604.44 rows=251947 width=271) (actual time=303.209..318.284 rows=100 loops=1)
+        ->  GroupAggregate  (cost=30869.85..192599.22 rows=251892 width=273) (actual time=394.984..408.669 rows=100 loops=1)
               Group Key: f.id, raw_f.content, raw_f.date
               Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=30869.85..183786.30 rows=251947 width=347) (actual time=303.165..312.760 rows=1802 loops=1)
+              ->  Incremental Sort  (cost=30869.85..183783.00 rows=251892 width=349) (actual time=394.944..403.735 rows=1802 loops=1)
                     Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
                     Presorted Key: f.id
                     Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
                     Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
                     Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=30868.86..176077.69 rows=251947 width=347) (actual time=302.706..309.417 rows=1824 loops=1)
+                    ->  Nested Loop  (cost=30868.86..176074.94 rows=251892 width=349) (actual time=394.687..400.733 rows=1824 loops=1)
                           Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=30868.58..169626.40 rows=251947 width=328) (actual time=302.667..304.858 rows=1824 loops=1)
+                          ->  Nested Loop  (cost=30868.58..169625.02 rows=251892 width=330) (actual time=394.655..396.594 rows=1824 loops=1)
                                 Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251947 width=304) (actual time=302.644..304.120 rows=1824 loops=1)
+                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251892 width=306) (actual time=394.634..395.956 rows=1824 loops=1)
                                       Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=302.560..303.127 rows=1824 loops=1)
+                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=394.517..395.044 rows=1824 loops=1)
                                             Merge Cond: (i.feedback_id = f.id)
                                             Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.011..72.902 rows=172844 loops=1)
+                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.009..67.762 rows=172844 loops=1)
                                                   Buffers: shared hit=90340
-                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=219.074..219.210 rows=1894 loops=1)
+                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=318.127..318.266 rows=1894 loops=1)
                                                   Sort Key: f.id
                                                   Sort Method: quicksort  Memory: 18053kB
                                                   Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=18.678..173.083 rows=254053 loops=1)
+                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=108.073..274.222 rows=254053 loops=1)
                                                         Hash Cond: (tfl.feedback_id = f.id)
                                                         Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.007..51.786 rows=990294 loops=1)
+                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.005..84.313 rows=990294 loops=1)
                                                               Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=6.591..6.592 rows=26246 loops=1)
+                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=46.505..46.506 rows=26246 loops=1)
                                                               Buckets: 32768  Batches: 1  Memory Usage: 1487kB
                                                               Buffers: shared hit=599
-                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.008..3.727 rows=26246 loops=1)
+                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.008..19.933 rows=26246 loops=1)
                                                                     Index Cond: (project_id = 1401)
                                                                     Buffers: shared hit=599
-                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=207) (actual time=0.000..0.000 rows=1 loops=1824)
+                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=209) (actual time=0.000..0.000 rows=1 loops=1824)
                                             Cache Key: f.feedback_id
                                             Cache Mode: logical
                                             Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
                                             Buffers: shared hit=412
-                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=207) (actual time=0.002..0.002 rows=1 loops=103)
+                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=209) (actual time=0.002..0.002 rows=1 loops=103)
                                                   Index Cond: (id = f.feedback_id)
                                                   Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
                                                   Buffers: shared hit=412
@@ -586,7 +448,7 @@ Limit  (cost=30869.85..30934.30 rows=100 width=271) (actual time=303.212..318.33
                                       Cache Mode: logical
                                       Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
                                       Buffers: shared hit=138
-                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.002..0.002 rows=1 loops=46)
+                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
                                             Index Cond: (id = tfl.tag_id)
                                             Buffers: shared hit=138
                           ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
@@ -594,22 +456,160 @@ Limit  (cost=30869.85..30934.30 rows=100 width=271) (actual time=303.212..318.33
                                 Cache Mode: logical
                                 Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
                                 Buffers: shared hit=42
-                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.002..0.002 rows=1 loops=14)
+                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
                                       Index Cond: (id = t.filter_id)
                                       Buffers: shared hit=42
 Planning:
   Buffers: shared hit=75
-Planning Time: 1.769 ms
-Execution Time: 319.291 ms
+Planning Time: 1.689 ms
+Execution Time: 409.736 ms
 ```
 </details>
 
 ---
 
-### ✅ Round 3: Composite Index on Tag Feedback Link
+### ✅ Round 2: Add Composite Index on Processed Feedback
 
 **🧠 LLM Analysis:**
-> The query joins 'tag_feedback_link' on 'feedback_id'. Adding a composite index on 'feedback_id' can improve join performance.
+> The query joins processed_feedback with feedback and insight on feedback_id. Adding a composite index on processed_feedback(feedback_id, project_id) will optimize these joins and the filtering on project_id.
+
+**Proposed Strategy:**
+<details><summary>Show SQL & Indexes</summary>
+
+**SQL:**
+```sql
+SELECT
+  DISTINCT ON (f.id) f.id AS feedback_id,
+  raw_f.date AS raw_date,
+  raw_f.content AS raw_content,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      filter.id,
+      'name',
+      filter.name,
+      'tags',
+      jsonb_build_object('id', t.id, 'name', t.name)
+    )
+  ) AS filters,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      i.id,
+      'name',
+      i.long_description,
+      'type',
+      i.insight_type_id
+    )
+  ) AS insights
+FROM
+  processed_feedback f
+  JOIN feedback raw_f ON f.feedback_id = raw_f.id
+  JOIN insight i ON i.feedback_id = f.id
+  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
+  JOIN tag t ON t.id = tfl.tag_id
+  JOIN filter filter ON filter.id = t.filter_id
+WHERE
+  f.project_id = 1401
+  AND raw_f.date >= '2000-01-01' :: date
+  AND raw_f.date <= '2030-01-01' :: date
+GROUP BY
+  f.id,
+  raw_f.content,
+  raw_f.date
+ORDER BY
+  f.id
+LIMIT
+  100
+```
+
+**Indexes:**
+```sql
+CREATE INDEX idx_processed_feedback_feedback_project ON processed_feedback(feedback_id, project_id);
+```
+</details>
+
+**Result:** <span style='color:green'>Avg: 240.11ms (Improvement: +6.47%)</span>
+<details><summary>Execution Plan</summary>
+
+```text
+Limit  (cost=30674.06..30739.50 rows=100 width=270) (actual time=273.894..287.867 rows=100 loops=1)
+  Buffers: shared hit=98318
+  ->  Unique  (cost=30674.06..192356.05 rows=247087 width=270) (actual time=273.893..287.856 rows=100 loops=1)
+        Buffers: shared hit=98318
+        ->  GroupAggregate  (cost=30674.06..191738.33 rows=247087 width=270) (actual time=273.892..287.820 rows=100 loops=1)
+              Group Key: f.id, raw_f.content, raw_f.date
+              Buffers: shared hit=98318
+              ->  Incremental Sort  (cost=30674.06..183090.29 rows=247087 width=346) (actual time=273.863..282.772 rows=1802 loops=1)
+                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
+                    Presorted Key: f.id
+                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
+                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
+                    Buffers: shared hit=98318
+                    ->  Nested Loop  (cost=30673.08..175430.28 rows=247087 width=346) (actual time=273.580..279.786 rows=1824 loops=1)
+                          Buffers: shared hit=98318
+                          ->  Nested Loop  (cost=30672.79..169100.37 rows=247087 width=327) (actual time=273.543..275.525 rows=1824 loops=1)
+                                Buffers: shared hit=98276
+                                ->  Nested Loop  (cost=30672.50..162230.06 rows=247087 width=303) (actual time=273.524..274.853 rows=1824 loops=1)
+                                      Buffers: shared hit=98138
+                                      ->  Merge Join  (cost=30672.06..105452.56 rows=248936 width=113) (actual time=273.426..273.944 rows=1824 loops=1)
+                                            Merge Cond: (i.feedback_id = f.id)
+                                            Buffers: shared hit=97726
+                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.008..59.116 rows=172844 loops=1)
+                                                  Buffers: shared hit=90340
+                                            ->  Sort  (cost=30670.99..30950.83 rows=111937 width=32) (actual time=205.538..205.664 rows=1894 loops=1)
+                                                  Sort Key: f.id
+                                                  Sort Method: quicksort  Memory: 18053kB
+                                                  Buffers: shared hit=7386
+                                                  ->  Hash Join  (cost=1994.26..21283.77 rows=111937 width=32) (actual time=17.467..162.829 rows=254053 loops=1)
+                                                        Hash Cond: (tfl.feedback_id = f.id)
+                                                        Buffers: shared hit=7386
+                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.006..50.080 rows=990294 loops=1)
+                                                              Buffers: shared hit=6787
+                                                        ->  Hash  (cost=1665.80..1665.80 rows=26277 width=16) (actual time=6.138..6.139 rows=26246 loops=1)
+                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
+                                                              Buffers: shared hit=599
+                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1665.80 rows=26277 width=16) (actual time=0.008..3.392 rows=26246 loops=1)
+                                                                    Index Cond: (project_id = 1401)
+                                                                    Buffers: shared hit=599
+                                      ->  Memoize  (cost=0.43..1.97 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
+                                            Cache Key: f.feedback_id
+                                            Cache Mode: logical
+                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
+                                            Buffers: shared hit=412
+                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.96 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
+                                                  Index Cond: (id = f.feedback_id)
+                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
+                                                  Buffers: shared hit=412
+                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
+                                      Cache Key: tfl.tag_id
+                                      Cache Mode: logical
+                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
+                                      Buffers: shared hit=138
+                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
+                                            Index Cond: (id = tfl.tag_id)
+                                            Buffers: shared hit=138
+                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
+                                Cache Key: t.filter_id
+                                Cache Mode: logical
+                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
+                                Buffers: shared hit=42
+                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
+                                      Index Cond: (id = t.filter_id)
+                                      Buffers: shared hit=42
+Planning:
+  Buffers: shared hit=89
+Planning Time: 1.668 ms
+Execution Time: 288.853 ms
+```
+</details>
+
+---
+
+### ✅ Round 3: Add Index on Tag Feedback Link
+
+**🧠 LLM Analysis:**
+> The query joins tag_feedback_link on feedback_id. Adding an index on tag_feedback_link(feedback_id) will optimize this join.
 
 **Proposed Strategy:**
 <details><summary>Show SQL & Indexes</summary>
@@ -667,42 +667,42 @@ CREATE INDEX idx_tag_feedback_link_feedback_id ON tag_feedback_link(feedback_id)
 ```
 </details>
 
-**Result:** <span style='color:green'>Avg: 24.63ms (Improvement: +88.89%)</span>
+**Result:** <span style='color:green'>Avg: 23.37ms (Improvement: +90.27%)</span>
 <details><summary>Execution Plan</summary>
 
 ```text
-Limit  (cost=3.47..79.52 rows=100 width=270) (actual time=0.545..13.278 rows=100 loops=1)
+Limit  (cost=3.47..79.30 rows=100 width=270) (actual time=0.503..12.914 rows=100 loops=1)
   Buffers: shared hit=1611
-  ->  Unique  (cost=3.47..191619.50 rows=251969 width=270) (actual time=0.544..13.265 rows=100 loops=1)
+  ->  Unique  (cost=3.47..191083.40 rows=251969 width=270) (actual time=0.503..12.902 rows=100 loops=1)
         Buffers: shared hit=1611
-        ->  GroupAggregate  (cost=3.47..190989.58 rows=251969 width=270) (actual time=0.544..13.226 rows=100 loops=1)
+        ->  GroupAggregate  (cost=3.47..190453.47 rows=251969 width=270) (actual time=0.502..12.867 rows=100 loops=1)
               Group Key: f.id, raw_f.content, raw_f.date
               Buffers: shared hit=1611
-              ->  Incremental Sort  (cost=3.47..182170.67 rows=251969 width=346) (actual time=0.525..7.973 rows=1802 loops=1)
+              ->  Incremental Sort  (cost=3.47..181634.56 rows=251969 width=346) (actual time=0.479..7.760 rows=1802 loops=1)
                     Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
                     Presorted Key: f.id
                     Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
                     Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
                     Buffers: shared hit=1611
-                    ->  Nested Loop  (cost=2.28..174461.84 rows=251969 width=346) (actual time=0.213..6.496 rows=1824 loops=1)
+                    ->  Nested Loop  (cost=2.28..173925.73 rows=251969 width=346) (actual time=0.179..6.309 rows=1824 loops=1)
                           Join Filter: (f.id = i.feedback_id)
                           Buffers: shared hit=1611
-                          ->  Nested Loop  (cost=1.85..114128.92 rows=113300 width=265) (actual time=0.035..1.705 rows=1116 loops=1)
+                          ->  Nested Loop  (cost=1.85..114137.18 rows=113300 width=265) (actual time=0.035..1.634 rows=1116 loops=1)
                                 Buffers: shared hit=1173
-                                ->  Nested Loop  (cost=1.56..111140.27 rows=113300 width=246) (actual time=0.030..1.327 rows=1116 loops=1)
+                                ->  Nested Loop  (cost=1.56..111148.53 rows=113300 width=246) (actual time=0.030..1.249 rows=1116 loops=1)
                                       Buffers: shared hit=1131
-                                      ->  Nested Loop  (cost=1.27..107625.23 rows=113300 width=222) (actual time=0.019..0.832 rows=1116 loops=1)
+                                      ->  Nested Loop  (cost=1.27..107625.23 rows=113300 width=222) (actual time=0.019..0.772 rows=1116 loops=1)
                                             Buffers: shared hit=993
-                                            ->  Nested Loop  (cost=0.84..56772.51 rows=26597 width=206) (actual time=0.015..0.333 rows=110 loops=1)
+                                            ->  Nested Loop  (cost=0.84..56772.51 rows=26597 width=206) (actual time=0.015..0.294 rows=110 loops=1)
                                                   Buffers: shared hit=553
-                                                  ->  Index Scan using idx_processed_feedback_project_id_id on processed_feedback f  (cost=0.42..5092.29 rows=26796 width=16) (actual time=0.010..0.091 rows=110 loops=1)
+                                                  ->  Index Scan using idx_processed_feedback_project_id_id on processed_feedback f  (cost=0.42..5092.29 rows=26796 width=16) (actual time=0.010..0.079 rows=110 loops=1)
                                                         Index Cond: (project_id = 1401)
                                                         Buffers: shared hit=113
                                                   ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=110)
                                                         Index Cond: (id = f.feedback_id)
                                                         Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
                                                         Buffers: shared hit=440
-                                            ->  Index Scan using idx_tag_feedback_link_feedback_id on tag_feedback_link tfl  (cost=0.42..1.81 rows=10 width=16) (actual time=0.002..0.003 rows=10 loops=110)
+                                            ->  Index Scan using idx_tag_feedback_link_feedback_id on tag_feedback_link tfl  (cost=0.42..1.81 rows=10 width=16) (actual time=0.001..0.003 rows=10 loops=110)
                                                   Index Cond: (feedback_id = f.id)
                                                   Buffers: shared hit=440
                                       ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1116)
@@ -710,7 +710,7 @@ Limit  (cost=3.47..79.52 rows=100 width=270) (actual time=0.545..13.278 rows=100
                                             Cache Mode: logical
                                             Hits: 1070  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
                                             Buffers: shared hit=138
-                                            ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.002 rows=1 loops=46)
+                                            ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
                                                   Index Cond: (id = tfl.tag_id)
                                                   Buffers: shared hit=138
                                 ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1116)
@@ -726,22 +726,22 @@ Limit  (cost=3.47..79.52 rows=100 width=270) (actual time=0.545..13.278 rows=100
                                 Cache Mode: logical
                                 Hits: 1006  Misses: 110  Evictions: 0  Overflows: 0  Memory Usage: 19kB
                                 Buffers: shared hit=438
-                                ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..0.55 rows=3 width=97) (actual time=0.002..0.002 rows=2 loops=110)
+                                ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..0.55 rows=3 width=97) (actual time=0.001..0.002 rows=2 loops=110)
                                       Index Cond: (feedback_id = tfl.feedback_id)
                                       Buffers: shared hit=438
 Planning:
   Buffers: shared hit=98
-Planning Time: 2.057 ms
-Execution Time: 13.330 ms
+Planning Time: 2.130 ms
+Execution Time: 12.963 ms
 ```
 </details>
 
 ---
 
-### ❌ Round 4: Composite Index on Insight Feedback ID
+### ✅ Round 4: Add Covering Index on Insight
 
 **🧠 LLM Analysis:**
-> The query joins 'insight' on 'feedback_id'. Adding a composite index on 'feedback_id' can improve join performance.
+> The query aggregates insights based on feedback_id and uses insight_type_id and long_description. Adding a covering index on insight(feedback_id) INCLUDE (insight_type_id, long_description) will optimize the aggregation process.
 
 **Proposed Strategy:**
 <details><summary>Show SQL & Indexes</summary>
@@ -795,18 +795,91 @@ LIMIT
 
 **Indexes:**
 ```sql
-CREATE INDEX idx_insight_feedback_id ON insight(feedback_id);
+CREATE INDEX idx_insight_feedback_covering ON insight(feedback_id) INCLUDE (insight_type_id, long_description);
 ```
 </details>
 
-**Failed:** Runtime Error: error returned from database: current transaction is aborted, commands ignored until end of transaction block
+**Result:** <span style='color:orange'>Avg: 248.27ms (Improvement: -962.36%)</span>
+<details><summary>Execution Plan</summary>
+
+```text
+Limit  (cost=30869.86..30934.39 rows=100 width=270) (actual time=380.408..393.712 rows=100 loops=1)
+  Buffers: shared hit=98318
+  ->  Unique  (cost=30869.86..193452.29 rows=251969 width=270) (actual time=380.407..393.702 rows=100 loops=1)
+        Buffers: shared hit=98318
+        ->  GroupAggregate  (cost=30869.86..192822.37 rows=251969 width=270) (actual time=380.406..393.668 rows=100 loops=1)
+              Group Key: f.id, raw_f.content, raw_f.date
+              Buffers: shared hit=98318
+              ->  Incremental Sort  (cost=30869.86..184003.46 rows=251969 width=345) (actual time=380.366..388.924 rows=1802 loops=1)
+                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
+                    Presorted Key: f.id
+                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
+                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
+                    Buffers: shared hit=98318
+                    ->  Nested Loop  (cost=30868.86..176335.58 rows=251969 width=345) (actual time=380.080..385.933 rows=1824 loops=1)
+                          Buffers: shared hit=98318
+                          ->  Nested Loop  (cost=30868.58..169883.73 rows=251969 width=326) (actual time=380.032..381.935 rows=1824 loops=1)
+                                Buffers: shared hit=98276
+                                ->  Nested Loop  (cost=30868.28..162891.37 rows=251969 width=302) (actual time=380.014..381.260 rows=1824 loops=1)
+                                      Buffers: shared hit=98138
+                                      ->  Merge Join  (cost=30867.85..105665.62 rows=253852 width=112) (actual time=379.925..380.415 rows=1824 loops=1)
+                                            Merge Cond: (i.feedback_id = f.id)
+                                            Buffers: shared hit=97726
+                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81614.34 rows=516983 width=96) (actual time=0.012..58.918 rows=172844 loops=1)
+                                                  Buffers: shared hit=90340
+                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=312.527..312.655 rows=1894 loops=1)
+                                                  Sort Key: f.id
+                                                  Sort Method: quicksort  Memory: 18053kB
+                                                  Buffers: shared hit=7386
+                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=65.822..253.920 rows=254053 loops=1)
+                                                        Hash Cond: (tfl.feedback_id = f.id)
+                                                        Buffers: shared hit=7386
+                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.006..96.426 rows=990294 loops=1)
+                                                              Buffers: shared hit=6787
+                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=10.503..10.503 rows=26246 loops=1)
+                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
+                                                              Buffers: shared hit=599
+                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.008..7.656 rows=26246 loops=1)
+                                                                    Index Cond: (project_id = 1401)
+                                                                    Buffers: shared hit=599
+                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
+                                            Cache Key: f.feedback_id
+                                            Cache Mode: logical
+                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
+                                            Buffers: shared hit=412
+                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
+                                                  Index Cond: (id = f.feedback_id)
+                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
+                                                  Buffers: shared hit=412
+                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
+                                      Cache Key: tfl.tag_id
+                                      Cache Mode: logical
+                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
+                                      Buffers: shared hit=138
+                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
+                                            Index Cond: (id = tfl.tag_id)
+                                            Buffers: shared hit=138
+                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
+                                Cache Key: t.filter_id
+                                Cache Mode: logical
+                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
+                                Buffers: shared hit=42
+                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
+                                      Index Cond: (id = t.filter_id)
+                                      Buffers: shared hit=42
+Planning:
+  Buffers: shared hit=80
+Planning Time: 2.109 ms
+Execution Time: 394.629 ms
+```
+</details>
 
 ---
 
 ### ✅ Round 5: Index on Feedback Date
 
 **🧠 LLM Analysis:**
-> The query filters on raw_f.date, which can benefit from an index to speed up the filtering process. This will reduce the time taken to scan the feedback table.
+> The query filters on raw_f.date, which is a potential bottleneck due to the range condition. Adding an index on the date column can improve the efficiency of filtering rows based on date.
 
 **Proposed Strategy:**
 <details><summary>Show SQL & Indexes</summary>
@@ -864,55 +937,55 @@ CREATE INDEX idx_feedback_date ON feedback(date);
 ```
 </details>
 
-**Result:** <span style='color:orange'>Avg: 242.23ms (Improvement: -883.58%)</span>
+**Result:** <span style='color:orange'>Avg: 269.85ms (Improvement: -1054.73%)</span>
 <details><summary>Execution Plan</summary>
 
 ```text
-Limit  (cost=30869.85..30934.29 rows=100 width=271) (actual time=461.167..476.654 rows=100 loops=1)
+Limit  (cost=30869.85..30934.30 rows=100 width=270) (actual time=346.204..369.580 rows=100 loops=1)
   Buffers: shared hit=98318
-  ->  Unique  (cost=30869.85..193235.19 rows=251956 width=271) (actual time=461.166..476.641 rows=100 loops=1)
+  ->  Unique  (cost=30869.85..193230.61 rows=251909 width=270) (actual time=346.203..369.563 rows=100 loops=1)
         Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=30869.85..192605.30 rows=251956 width=271) (actual time=461.165..476.599 rows=100 loops=1)
+        ->  GroupAggregate  (cost=30869.85..192600.83 rows=251909 width=270) (actual time=346.202..369.408 rows=100 loops=1)
               Group Key: f.id, raw_f.content, raw_f.date
               Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=30869.85..183786.84 rows=251956 width=347) (actual time=461.139..471.093 rows=1802 loops=1)
+              ->  Incremental Sort  (cost=30869.85..183784.02 rows=251909 width=346) (actual time=346.173..360.604 rows=1802 loops=1)
                     Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
                     Presorted Key: f.id
                     Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
                     Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
                     Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=30868.86..176078.14 rows=251956 width=347) (actual time=460.900..467.627 rows=1824 loops=1)
+                    ->  Nested Loop  (cost=30868.86..176075.79 rows=251909 width=346) (actual time=345.905..354.963 rows=1824 loops=1)
                           Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=30868.58..169626.62 rows=251956 width=328) (actual time=460.872..463.017 rows=1824 loops=1)
+                          ->  Nested Loop  (cost=30868.58..169625.45 rows=251909 width=327) (actual time=345.860..348.462 rows=1824 loops=1)
                                 Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251956 width=304) (actual time=460.854..462.334 rows=1824 loops=1)
+                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251909 width=303) (actual time=345.841..347.724 rows=1824 loops=1)
                                       Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=460.775..461.352 rows=1824 loops=1)
+                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=345.691..346.457 rows=1824 loops=1)
                                             Merge Cond: (i.feedback_id = f.id)
                                             Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.007..59.028 rows=172844 loops=1)
+                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.010..89.406 rows=172844 loops=1)
                                                   Buffers: shared hit=90340
-                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=393.019..393.180 rows=1894 loops=1)
+                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=247.613..247.838 rows=1894 loops=1)
                                                   Sort Key: f.id
                                                   Sort Method: quicksort  Memory: 18053kB
                                                   Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=18.300..350.297 rows=254053 loops=1)
+                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=43.800..203.023 rows=254053 loops=1)
                                                         Hash Cond: (tfl.feedback_id = f.id)
                                                         Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.005..110.665 rows=990294 loops=1)
+                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.007..55.360 rows=990294 loops=1)
                                                               Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=7.037..7.037 rows=26246 loops=1)
+                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=26.421..26.422 rows=26246 loops=1)
                                                               Buckets: 32768  Batches: 1  Memory Usage: 1487kB
                                                               Buffers: shared hit=599
-                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.007..3.914 rows=26246 loops=1)
+                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.009..22.177 rows=26246 loops=1)
                                                                     Index Cond: (project_id = 1401)
                                                                     Buffers: shared hit=599
-                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=207) (actual time=0.000..0.000 rows=1 loops=1824)
+                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
                                             Cache Key: f.feedback_id
                                             Cache Mode: logical
                                             Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
                                             Buffers: shared hit=412
-                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=207) (actual time=0.002..0.002 rows=1 loops=103)
+                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.004..0.004 rows=1 loops=103)
                                                   Index Cond: (id = f.feedback_id)
                                                   Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
                                                   Buffers: shared hit=412
@@ -921,7 +994,7 @@ Limit  (cost=30869.85..30934.29 rows=100 width=271) (actual time=461.167..476.65
                                       Cache Mode: logical
                                       Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
                                       Buffers: shared hit=138
-                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
+                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.002..0.002 rows=1 loops=46)
                                             Index Cond: (id = tfl.tag_id)
                                             Buffers: shared hit=138
                           ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
@@ -929,13 +1002,13 @@ Limit  (cost=30869.85..30934.29 rows=100 width=271) (actual time=461.167..476.65
                                 Cache Mode: logical
                                 Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
                                 Buffers: shared hit=42
-                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
+                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.002..0.002 rows=1 loops=14)
                                       Index Cond: (id = t.filter_id)
                                       Buffers: shared hit=42
 Planning:
   Buffers: shared hit=75
-Planning Time: 1.561 ms
-Execution Time: 477.736 ms
+Planning Time: 1.711 ms
+Execution Time: 370.825 ms
 ```
 </details>
 
@@ -944,7 +1017,7 @@ Execution Time: 477.736 ms
 ### ✅ Round 6: Composite Index on Processed Feedback
 
 **🧠 LLM Analysis:**
-> The query filters and joins on f.project_id and f.feedback_id. A composite index on these columns can improve the performance of both filtering and joining operations.
+> The query joins processed_feedback on project_id and feedback_id. A composite index on these columns can speed up the join operation by reducing the need for sequential scans.
 
 **Proposed Strategy:**
 <details><summary>Show SQL & Indexes</summary>
@@ -1002,55 +1075,55 @@ CREATE INDEX idx_processed_feedback_project_feedback ON processed_feedback(proje
 ```
 </details>
 
-**Result:** <span style='color:orange'>Avg: 247.87ms (Improvement: -906.48%)</span>
+**Result:** <span style='color:orange'>Avg: 269.37ms (Improvement: -1052.65%)</span>
 <details><summary>Execution Plan</summary>
 
 ```text
-Limit  (cost=30431.96..30498.33 rows=100 width=270) (actual time=421.193..435.726 rows=100 loops=1)
+Limit  (cost=30969.09..31033.31 rows=100 width=270) (actual time=407.704..457.887 rows=100 loops=1)
   Buffers: shared hit=98318
-  ->  Unique  (cost=30431.96..191317.68 rows=242426 width=270) (actual time=421.192..435.713 rows=100 loops=1)
+  ->  Unique  (cost=30969.09..193849.62 rows=253643 width=270) (actual time=407.703..457.876 rows=100 loops=1)
         Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=30431.96..190711.62 rows=242426 width=270) (actual time=421.191..435.675 rows=100 loops=1)
+        ->  GroupAggregate  (cost=30969.09..193215.51 rows=253643 width=270) (actual time=407.702..457.830 rows=100 loops=1)
               Group Key: f.id, raw_f.content, raw_f.date
               Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=30431.96..182226.71 rows=242426 width=346) (actual time=421.162..430.535 rows=1802 loops=1)
+              ->  Incremental Sort  (cost=30969.09..184338.01 rows=253643 width=346) (actual time=407.663..440.683 rows=1802 loops=1)
                     Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
                     Presorted Key: f.id
                     Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
                     Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
                     Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=30430.98..174613.31 rows=242426 width=346) (actual time=420.840..427.445 rows=1824 loops=1)
+                    ->  Nested Loop  (cost=30968.10..176612.44 rows=253643 width=346) (actual time=407.405..437.627 rows=1824 loops=1)
                           Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=30430.70..168399.80 rows=242426 width=327) (actual time=420.808..422.974 rows=1824 loops=1)
+                          ->  Nested Loop  (cost=30967.81..170118.79 rows=253643 width=327) (actual time=407.368..421.508 rows=1824 loops=1)
                                 Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=30430.40..161646.02 rows=242426 width=303) (actual time=420.789..422.294 rows=1824 loops=1)
+                                ->  Nested Loop  (cost=30967.52..163084.58 rows=253643 width=303) (actual time=407.336..420.790 rows=1824 loops=1)
                                       Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=30429.97..105148.49 rows=244237 width=113) (actual time=420.696..421.312 rows=1824 loops=1)
+                                      ->  Merge Join  (cost=30967.08..105835.10 rows=255538 width=113) (actual time=407.205..407.765 rows=1824 loops=1)
                                             Merge Cond: (i.feedback_id = f.id)
                                             Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.009..64.169 rows=172844 loops=1)
+                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.009..147.735 rows=172844 loops=1)
                                                   Buffers: shared hit=90340
-                                            ->  Sort  (cost=30428.91..30703.47 rows=109824 width=32) (actual time=346.826..346.970 rows=1894 loops=1)
+                                            ->  Sort  (cost=30966.00..31253.27 rows=114906 width=32) (actual time=249.814..249.955 rows=1894 loops=1)
                                                   Sort Key: f.id
                                                   Sort Method: quicksort  Memory: 18053kB
                                                   Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1944.48..21233.98 rows=109824 width=32) (actual time=45.831..267.993 rows=254053 loops=1)
+                                                  ->  Hash Join  (cost=2018.59..21308.10 rows=114906 width=32) (actual time=21.460..195.990 rows=254053 loops=1)
                                                         Hash Cond: (tfl.feedback_id = f.id)
                                                         Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.005..57.615 rows=990294 loops=1)
+                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.005..59.759 rows=990294 loops=1)
                                                               Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1622.22..1622.22 rows=25781 width=16) (actual time=14.231..14.232 rows=26246 loops=1)
+                                                        ->  Hash  (cost=1681.42..1681.42 rows=26974 width=16) (actual time=6.359..6.359 rows=26246 loops=1)
                                                               Buckets: 32768  Batches: 1  Memory Usage: 1487kB
                                                               Buffers: shared hit=599
-                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1622.22 rows=25781 width=16) (actual time=0.008..3.453 rows=26246 loops=1)
+                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1681.42 rows=26974 width=16) (actual time=0.008..3.558 rows=26246 loops=1)
                                                                     Index Cond: (project_id = 1401)
                                                                     Buffers: shared hit=599
-                                      ->  Memoize  (cost=0.43..2.00 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
+                                      ->  Memoize  (cost=0.43..1.93 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
                                             Cache Key: f.feedback_id
                                             Cache Mode: logical
                                             Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
                                             Buffers: shared hit=412
-                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.99 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
+                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.92 rows=1 width=206) (actual time=0.003..0.003 rows=1 loops=103)
                                                   Index Cond: (id = f.feedback_id)
                                                   Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
                                                   Buffers: shared hit=412
@@ -1067,22 +1140,22 @@ Limit  (cost=30431.96..30498.33 rows=100 width=270) (actual time=421.193..435.72
                                 Cache Mode: logical
                                 Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
                                 Buffers: shared hit=42
-                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.002..0.002 rows=1 loops=14)
+                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
                                       Index Cond: (id = t.filter_id)
                                       Buffers: shared hit=42
 Planning:
   Buffers: shared hit=84
-Planning Time: 1.744 ms
-Execution Time: 436.969 ms
+Planning Time: 1.761 ms
+Execution Time: 458.960 ms
 ```
 </details>
 
 ---
 
-### ✅ Round 7: Index on Tag Feedback Link Feedback ID
+### ✅ Round 7: Index on Tag Feedback Link
 
 **🧠 LLM Analysis:**
-> The join between tag_feedback_link and processed_feedback on feedback_id can be optimized with an index on tag_feedback_link(feedback_id), reducing the time taken for the join operation.
+> The query joins tag_feedback_link on feedback_id. Adding an index on feedback_id can improve the efficiency of this join by enabling faster lookups.
 
 **Proposed Strategy:**
 <details><summary>Show SQL & Indexes</summary>
@@ -1140,35 +1213,35 @@ CREATE INDEX idx_tag_feedback_link_feedback_id ON tag_feedback_link(feedback_id)
 ```
 </details>
 
-**Result:** <span style='color:orange'>Avg: 30.30ms (Improvement: -23.02%)</span>
+**Result:** <span style='color:orange'>Avg: 26.14ms (Improvement: -11.85%)</span>
 <details><summary>Execution Plan</summary>
 
 ```text
-Limit  (cost=3.47..79.57 rows=100 width=270) (actual time=0.648..30.645 rows=100 loops=1)
+Limit  (cost=3.46..79.11 rows=100 width=270) (actual time=0.594..32.754 rows=100 loops=1)
   Buffers: shared hit=1611
-  ->  Unique  (cost=3.47..191762.55 rows=251969 width=270) (actual time=0.647..30.632 rows=100 loops=1)
+  ->  Unique  (cost=3.46..190602.63 rows=251969 width=270) (actual time=0.594..32.742 rows=100 loops=1)
         Buffers: shared hit=1611
-        ->  GroupAggregate  (cost=3.47..191132.63 rows=251969 width=270) (actual time=0.646..30.592 rows=100 loops=1)
+        ->  GroupAggregate  (cost=3.46..189972.71 rows=251969 width=270) (actual time=0.593..32.705 rows=100 loops=1)
               Group Key: f.id, raw_f.content, raw_f.date
               Buffers: shared hit=1611
-              ->  Incremental Sort  (cost=3.47..182313.71 rows=251969 width=346) (actual time=0.624..25.373 rows=1802 loops=1)
+              ->  Incremental Sort  (cost=3.46..181153.79 rows=251969 width=346) (actual time=0.575..27.641 rows=1802 loops=1)
                     Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
                     Presorted Key: f.id
                     Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
                     Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
                     Buffers: shared hit=1611
-                    ->  Nested Loop  (cost=2.28..174604.89 rows=251969 width=346) (actual time=0.257..23.868 rows=1824 loops=1)
+                    ->  Nested Loop  (cost=2.28..173444.97 rows=251969 width=346) (actual time=0.286..26.164 rows=1824 loops=1)
                           Join Filter: (f.id = i.feedback_id)
                           Buffers: shared hit=1611
-                          ->  Nested Loop  (cost=1.85..114122.80 rows=113300 width=265) (actual time=0.042..1.881 rows=1116 loops=1)
+                          ->  Nested Loop  (cost=1.85..114134.73 rows=113300 width=265) (actual time=0.043..1.885 rows=1116 loops=1)
                                 Buffers: shared hit=1173
-                                ->  Nested Loop  (cost=1.56..111134.15 rows=113300 width=246) (actual time=0.035..1.481 rows=1116 loops=1)
+                                ->  Nested Loop  (cost=1.56..111146.08 rows=113300 width=246) (actual time=0.037..1.430 rows=1116 loops=1)
                                       Buffers: shared hit=1131
-                                      ->  Nested Loop  (cost=1.27..107625.23 rows=113300 width=222) (actual time=0.022..0.960 rows=1116 loops=1)
+                                      ->  Nested Loop  (cost=1.27..107625.23 rows=113300 width=222) (actual time=0.023..0.956 rows=1116 loops=1)
                                             Buffers: shared hit=993
-                                            ->  Nested Loop  (cost=0.84..56772.51 rows=26597 width=206) (actual time=0.017..0.398 rows=110 loops=1)
+                                            ->  Nested Loop  (cost=0.84..56772.51 rows=26597 width=206) (actual time=0.017..0.401 rows=110 loops=1)
                                                   Buffers: shared hit=553
-                                                  ->  Index Scan using idx_processed_feedback_project_id_id on processed_feedback f  (cost=0.42..5092.29 rows=26796 width=16) (actual time=0.010..0.125 rows=110 loops=1)
+                                                  ->  Index Scan using idx_processed_feedback_project_id_id on processed_feedback f  (cost=0.42..5092.29 rows=26796 width=16) (actual time=0.010..0.136 rows=110 loops=1)
                                                         Index Cond: (project_id = 1401)
                                                         Buffers: shared hit=113
                                                   ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=110)
@@ -1183,7 +1256,7 @@ Limit  (cost=3.47..79.57 rows=100 width=270) (actual time=0.648..30.645 rows=100
                                             Cache Mode: logical
                                             Hits: 1070  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
                                             Buffers: shared hit=138
-                                            ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.002..0.002 rows=1 loops=46)
+                                            ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
                                                   Index Cond: (id = tfl.tag_id)
                                                   Buffers: shared hit=138
                                 ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1116)
@@ -1191,10 +1264,10 @@ Limit  (cost=3.47..79.57 rows=100 width=270) (actual time=0.648..30.645 rows=100
                                       Cache Mode: logical
                                       Hits: 1102  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
                                       Buffers: shared hit=42
-                                      ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.002..0.002 rows=1 loops=14)
+                                      ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
                                             Index Cond: (id = t.filter_id)
                                             Buffers: shared hit=42
-                          ->  Memoize  (cost=0.43..0.56 rows=3 width=97) (actual time=0.000..0.001 rows=2 loops=1116)
+                          ->  Memoize  (cost=0.43..0.56 rows=3 width=97) (actual time=0.001..0.001 rows=2 loops=1116)
                                 Cache Key: tfl.feedback_id
                                 Cache Mode: logical
                                 Hits: 1006  Misses: 110  Evictions: 0  Overflows: 0  Memory Usage: 19kB
@@ -1204,17 +1277,17 @@ Limit  (cost=3.47..79.57 rows=100 width=270) (actual time=0.648..30.645 rows=100
                                       Buffers: shared hit=438
 Planning:
   Buffers: shared hit=98
-Planning Time: 1.902 ms
-Execution Time: 30.723 ms
+Planning Time: 1.844 ms
+Execution Time: 32.811 ms
 ```
 </details>
 
 ---
 
-### ⚠️ Round 8: Rewrite Join Order
+### ✅ Round 8: Rewrite Join Order
 
 **🧠 LLM Analysis:**
-> Reordering the joins to start with the smallest tables and those with the most selective conditions can improve the query execution plan by reducing intermediate result sizes.
+> Reordering the joins to start with the most selective join (processed_feedback and feedback) can reduce the number of rows processed early in the query execution, potentially improving performance.
 
 **Proposed Strategy:**
 <details><summary>Show SQL & Indexes</summary>
@@ -1267,47 +1340,47 @@ LIMIT
 ```
 </details>
 
-**Result:** <span style='color:orange'>Avg: 255.47ms (Improvement: -937.33%)</span>
+**Result:** <span style='color:orange'>Avg: 257.89ms (Improvement: -1003.55%)</span>
 <details><summary>Execution Plan</summary>
 
 ```text
-Limit  (cost=30869.85..30934.29 rows=100 width=270) (actual time=437.969..453.239 rows=100 loops=1)
+Limit  (cost=30869.85..30934.29 rows=100 width=270) (actual time=276.188..292.427 rows=100 loops=1)
   Buffers: shared hit=98318
-  ->  Unique  (cost=30869.85..193236.46 rows=251969 width=270) (actual time=437.968..453.226 rows=100 loops=1)
+  ->  Unique  (cost=30869.85..193236.46 rows=251969 width=270) (actual time=276.188..292.414 rows=100 loops=1)
         Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=30869.85..192606.53 rows=251969 width=270) (actual time=437.967..453.185 rows=100 loops=1)
+        ->  GroupAggregate  (cost=30869.85..192606.53 rows=251969 width=270) (actual time=276.187..292.369 rows=100 loops=1)
               Group Key: f.id, raw_f.content, raw_f.date
               Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=30869.85..183787.62 rows=251969 width=346) (actual time=437.940..447.591 rows=1802 loops=1)
+              ->  Incremental Sort  (cost=30869.85..183787.62 rows=251969 width=346) (actual time=276.157..286.540 rows=1802 loops=1)
                     Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
                     Presorted Key: f.id
                     Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
                     Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
                     Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=30868.86..176078.79 rows=251969 width=346) (actual time=437.664..444.418 rows=1824 loops=1)
+                    ->  Nested Loop  (cost=30868.86..176078.79 rows=251969 width=346) (actual time=275.916..283.054 rows=1824 loops=1)
                           Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=30868.58..169626.95 rows=251969 width=327) (actual time=437.635..439.885 rows=1824 loops=1)
+                          ->  Nested Loop  (cost=30868.58..169626.95 rows=251969 width=327) (actual time=275.885..278.181 rows=1824 loops=1)
                                 Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251969 width=303) (actual time=437.615..439.127 rows=1824 loops=1)
+                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251969 width=303) (actual time=275.866..277.435 rows=1824 loops=1)
                                       Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=437.527..438.112 rows=1824 loops=1)
+                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=275.776..276.395 rows=1824 loops=1)
                                             Merge Cond: (i.feedback_id = f.id)
                                             Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.010..78.870 rows=172844 loops=1)
+                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.009..59.308 rows=172844 loops=1)
                                                   Buffers: shared hit=90340
-                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=321.986..322.136 rows=1894 loops=1)
+                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=207.792..207.935 rows=1894 loops=1)
                                                   Sort Key: f.id
                                                   Sort Method: quicksort  Memory: 18053kB
                                                   Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=18.371..250.014 rows=254053 loops=1)
+                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=18.163..164.790 rows=254053 loops=1)
                                                         Hash Cond: (tfl.feedback_id = f.id)
                                                         Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.005..75.812 rows=990294 loops=1)
+                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.006..50.604 rows=990294 loops=1)
                                                               Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=6.259..6.259 rows=26246 loops=1)
+                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=6.652..6.652 rows=26246 loops=1)
                                                               Buckets: 32768  Batches: 1  Memory Usage: 1487kB
                                                               Buffers: shared hit=599
-                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.007..3.447 rows=26246 loops=1)
+                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.009..3.736 rows=26246 loops=1)
                                                                     Index Cond: (project_id = 1401)
                                                                     Buffers: shared hit=599
                                       ->  Memoize  (cost=0.43..1.94 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
@@ -1337,17 +1410,17 @@ Limit  (cost=30869.85..30934.29 rows=100 width=270) (actual time=437.969..453.23
                                       Buffers: shared hit=42
 Planning:
   Buffers: shared hit=80
-Planning Time: 1.706 ms
-Execution Time: 454.274 ms
+Planning Time: 1.717 ms
+Execution Time: 293.526 ms
 ```
 </details>
 
 ---
 
-### ⚠️ Round 9: Add Composite Index on Feedback Date and ID
+### ✅ Round 9: Add Composite Index on Feedback Date and ID
 
 **🧠 LLM Analysis:**
-> The query filters on raw_f.date and joins on f.feedback_id = raw_f.id. Creating a composite index on feedback(date, id) can optimize both the filtering and joining operations, reducing the need for sequential scans.
+> The query filters feedback based on date range and joins on feedback_id. A composite index on (date, id) can speed up both filtering and joining operations.
 
 **Proposed Strategy:**
 <details><summary>Show SQL & Indexes</summary>
@@ -1405,55 +1478,55 @@ CREATE INDEX idx_feedback_date_id ON feedback(date, id);
 ```
 </details>
 
-**Result:** <span style='color:orange'>Avg: 263.46ms (Improvement: -969.79%)</span>
+**Result:** <span style='color:orange'>Avg: 251.50ms (Improvement: -976.20%)</span>
 <details><summary>Execution Plan</summary>
 
 ```text
-Limit  (cost=30869.85..30934.30 rows=100 width=273) (actual time=453.941..470.379 rows=100 loops=1)
+Limit  (cost=30869.85..30934.29 rows=100 width=270) (actual time=294.321..307.943 rows=100 loops=1)
   Buffers: shared hit=98318
-  ->  Unique  (cost=30869.85..193232.65 rows=251930 width=273) (actual time=453.940..470.365 rows=100 loops=1)
+  ->  Unique  (cost=30869.85..193237.24 rows=251977 width=270) (actual time=294.320..307.932 rows=100 loops=1)
         Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=30869.85..192602.83 rows=251930 width=273) (actual time=453.940..470.322 rows=100 loops=1)
+        ->  GroupAggregate  (cost=30869.85..192607.29 rows=251977 width=270) (actual time=294.320..307.898 rows=100 loops=1)
               Group Key: f.id, raw_f.content, raw_f.date
               Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=30869.85..183785.28 rows=251930 width=349) (actual time=453.904..464.221 rows=1802 loops=1)
+              ->  Incremental Sort  (cost=30869.85..183788.10 rows=251977 width=346) (actual time=294.287..302.914 rows=1802 loops=1)
                     Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
                     Presorted Key: f.id
                     Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
                     Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
                     Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=30868.86..176076.84 rows=251930 width=349) (actual time=453.490..460.819 rows=1824 loops=1)
+                    ->  Nested Loop  (cost=30868.86..176079.19 rows=251977 width=346) (actual time=293.980..300.021 rows=1824 loops=1)
                           Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=30868.58..169625.97 rows=251930 width=330) (actual time=453.450..455.844 rows=1824 loops=1)
+                          ->  Nested Loop  (cost=30868.58..169627.15 rows=251977 width=327) (actual time=293.949..295.877 rows=1824 loops=1)
                                 Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251930 width=306) (actual time=453.428..455.004 rows=1824 loops=1)
+                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251977 width=303) (actual time=293.928..295.224 rows=1824 loops=1)
                                       Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=453.334..453.969 rows=1824 loops=1)
+                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=293.836..294.348 rows=1824 loops=1)
                                             Merge Cond: (i.feedback_id = f.id)
                                             Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.009..72.210 rows=172844 loops=1)
+                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.012..59.457 rows=172844 loops=1)
                                                   Buffers: shared hit=90340
-                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=372.470..372.617 rows=1894 loops=1)
+                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=225.827..225.959 rows=1894 loops=1)
                                                   Sort Key: f.id
                                                   Sort Method: quicksort  Memory: 18053kB
                                                   Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=22.823..282.900 rows=254053 loops=1)
+                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=23.872..177.916 rows=254053 loops=1)
                                                         Hash Cond: (tfl.feedback_id = f.id)
                                                         Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.006..85.925 rows=990294 loops=1)
+                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.013..52.942 rows=990294 loops=1)
                                                               Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=6.385..6.386 rows=26246 loops=1)
+                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=10.065..10.066 rows=26246 loops=1)
                                                               Buckets: 32768  Batches: 1  Memory Usage: 1487kB
                                                               Buffers: shared hit=599
-                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.008..3.551 rows=26246 loops=1)
+                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.014..5.992 rows=26246 loops=1)
                                                                     Index Cond: (project_id = 1401)
                                                                     Buffers: shared hit=599
-                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=209) (actual time=0.000..0.000 rows=1 loops=1824)
+                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
                                             Cache Key: f.feedback_id
                                             Cache Mode: logical
                                             Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
                                             Buffers: shared hit=412
-                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=209) (actual time=0.002..0.002 rows=1 loops=103)
+                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
                                                   Index Cond: (id = f.feedback_id)
                                                   Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
                                                   Buffers: shared hit=412
@@ -1462,7 +1535,7 @@ Limit  (cost=30869.85..30934.30 rows=100 width=273) (actual time=453.941..470.37
                                       Cache Mode: logical
                                       Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
                                       Buffers: shared hit=138
-                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.002..0.002 rows=1 loops=46)
+                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
                                             Index Cond: (id = tfl.tag_id)
                                             Buffers: shared hit=138
                           ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
@@ -1475,8 +1548,8 @@ Limit  (cost=30869.85..30934.30 rows=100 width=273) (actual time=453.941..470.37
                                       Buffers: shared hit=42
 Planning:
   Buffers: shared hit=75
-Planning Time: 2.098 ms
-Execution Time: 471.782 ms
+Planning Time: 2.042 ms
+Execution Time: 309.000 ms
 ```
 </details>
 
@@ -1485,7 +1558,7 @@ Execution Time: 471.782 ms
 ### ❌ Round 10: Add Index on Insight Feedback ID
 
 **🧠 LLM Analysis:**
-> The query joins insight on i.feedback_id = f.id. Adding an index on insight(feedback_id) can optimize this join operation, reducing the need for sequential scans.
+> The query joins insight on feedback_id. Adding an index on insight(feedback_id) can improve the join performance by enabling index-based access.
 
 **Proposed Strategy:**
 <details><summary>Show SQL & Indexes</summary>
@@ -1547,10 +1620,10 @@ CREATE INDEX idx_insight_feedback_id ON insight(feedback_id);
 
 ---
 
-### ⚠️ Round 11: Add Covering Index on Processed Feedback Project ID
+### ✅ Round 11: Add Covering Index on Tag Feedback Link
 
 **🧠 LLM Analysis:**
-> The query filters on f.project_id and selects f.id. Creating a covering index on processed_feedback(project_id) INCLUDE (id) can optimize the filtering and avoid heap fetches for the id column.
+> The query joins tag_feedback_link on feedback_id and fetches tag_id. A covering index on (feedback_id) INCLUDE (tag_id) can reduce heap fetches and improve join performance.
 
 **Proposed Strategy:**
 <details><summary>Show SQL & Indexes</summary>
@@ -1604,1143 +1677,55 @@ LIMIT
 
 **Indexes:**
 ```sql
-CREATE INDEX idx_processed_feedback_project_id_covering ON processed_feedback(project_id) INCLUDE (id);
+CREATE INDEX idx_tag_feedback_link_covering ON tag_feedback_link(feedback_id) INCLUDE (tag_id);
 ```
 </details>
 
-**Result:** <span style='color:orange'>Avg: 274.51ms (Improvement: -1014.64%)</span>
+**Result:** <span style='color:orange'>Avg: 43.74ms (Improvement: -87.15%)</span>
 <details><summary>Execution Plan</summary>
 
 ```text
-Limit  (cost=30951.57..31015.82 rows=100 width=270) (actual time=268.623..282.542 rows=100 loops=1)
-  Buffers: shared hit=98318
-  ->  Unique  (cost=30951.57..193824.20 rows=253502 width=270) (actual time=268.622..282.531 rows=100 loops=1)
-        Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=30951.57..193190.44 rows=253502 width=270) (actual time=268.621..282.495 rows=100 loops=1)
+Limit  (cost=3.38..74.05 rows=100 width=270) (actual time=0.419..13.277 rows=100 loops=1)
+  Buffers: shared hit=1507
+  ->  Unique  (cost=3.38..178085.01 rows=251969 width=270) (actual time=0.419..13.266 rows=100 loops=1)
+        Buffers: shared hit=1507
+        ->  GroupAggregate  (cost=3.38..177455.09 rows=251969 width=270) (actual time=0.418..13.230 rows=100 loops=1)
               Group Key: f.id, raw_f.content, raw_f.date
-              Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=30951.57..184317.87 rows=253502 width=346) (actual time=268.593..277.524 rows=1802 loops=1)
+              Buffers: shared hit=1507
+              ->  Incremental Sort  (cost=3.38..168636.17 rows=251969 width=346) (actual time=0.401..7.905 rows=1802 loops=1)
                     Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
                     Presorted Key: f.id
                     Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
                     Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
-                    Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=30950.57..176593.72 rows=253502 width=346) (actual time=268.350..274.635 rows=1824 loops=1)
-                          Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=30950.29..170103.58 rows=253502 width=327) (actual time=268.319..270.355 rows=1824 loops=1)
-                                Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=30949.99..163072.89 rows=253502 width=303) (actual time=268.301..269.643 rows=1824 loops=1)
-                                      Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=30949.56..105814.78 rows=255398 width=113) (actual time=268.210..268.743 rows=1824 loops=1)
-                                            Merge Cond: (i.feedback_id = f.id)
-                                            Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.009..58.786 rows=172844 loops=1)
-                                                  Buffers: shared hit=90340
-                                            ->  Sort  (cost=30948.47..31235.58 rows=114843 width=32) (actual time=200.944..201.084 rows=1894 loops=1)
-                                                  Sort Key: f.id
-                                                  Sort Method: quicksort  Memory: 18053kB
-                                                  Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=2006.81..21296.32 rows=114843 width=32) (actual time=17.173..160.328 rows=254053 loops=1)
-                                                        Hash Cond: (tfl.feedback_id = f.id)
-                                                        Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.007..49.102 rows=990294 loops=1)
-                                                              Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1669.82..1669.82 rows=26959 width=16) (actual time=5.963..5.963 rows=26246 loops=1)
-                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
-                                                              Buffers: shared hit=599
-                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1669.82 rows=26959 width=16) (actual time=0.008..3.329 rows=26246 loops=1)
-                                                                    Index Cond: (project_id = 1401)
-                                                                    Buffers: shared hit=599
-                                      ->  Memoize  (cost=0.43..1.93 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
-                                            Cache Key: f.feedback_id
-                                            Cache Mode: logical
-                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
-                                            Buffers: shared hit=412
-                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.92 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
-                                                  Index Cond: (id = f.feedback_id)
-                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
-                                                  Buffers: shared hit=412
-                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
-                                      Cache Key: tfl.tag_id
-                                      Cache Mode: logical
-                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
-                                      Buffers: shared hit=138
-                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
-                                            Index Cond: (id = tfl.tag_id)
-                                            Buffers: shared hit=138
-                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
-                                Cache Key: t.filter_id
-                                Cache Mode: logical
-                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
-                                Buffers: shared hit=42
-                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
-                                      Index Cond: (id = t.filter_id)
-                                      Buffers: shared hit=42
-Planning:
-  Buffers: shared hit=80
-Planning Time: 1.747 ms
-Execution Time: 283.861 ms
-```
-</details>
-
----
-
-### ⚠️ Round 12: Rewrite Join Order
-
-**🧠 LLM Analysis:**
-> The current join order may not be optimal. By reordering the joins to start with the smallest tables and those with the most selective conditions, we can potentially reduce the size of intermediate results and improve performance.
-
-**Proposed Strategy:**
-<details><summary>Show SQL & Indexes</summary>
-
-**SQL:**
-```sql
-SELECT
-  DISTINCT ON (f.id) f.id AS feedback_id,
-  raw_f.date AS raw_date,
-  raw_f.content AS raw_content,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      filter.id,
-      'name',
-      filter.name,
-      'tags',
-      jsonb_build_object('id', t.id, 'name', t.name)
-    )
-  ) AS filters,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      i.id,
-      'name',
-      i.long_description,
-      'type',
-      i.insight_type_id
-    )
-  ) AS insights
-FROM
-  feedback raw_f
-  JOIN processed_feedback f ON f.feedback_id = raw_f.id
-  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
-  JOIN tag t ON t.id = tfl.tag_id
-  JOIN filter filter ON filter.id = t.filter_id
-  JOIN insight i ON i.feedback_id = f.id
-WHERE
-  f.project_id = 1401
-  AND raw_f.date >= '2000-01-01' :: date
-  AND raw_f.date <= '2030-01-01' :: date
-GROUP BY
-  f.id,
-  raw_f.content,
-  raw_f.date
-ORDER BY
-  f.id
-LIMIT
-  100
-```
-</details>
-
-**Result:** <span style='color:orange'>Avg: 273.84ms (Improvement: -1011.92%)</span>
-<details><summary>Execution Plan</summary>
-
-```text
-Limit  (cost=31450.09..31514.69 rows=100 width=270) (actual time=466.872..480.658 rows=100 loops=1)
-  Buffers: shared hit=98318
-  ->  Unique  (cost=31450.09..194220.20 rows=251966 width=270) (actual time=466.871..480.643 rows=100 loops=1)
-        Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=31450.09..193590.29 rows=251966 width=270) (actual time=466.870..480.607 rows=100 loops=1)
-              Group Key: f.id, raw_f.content, raw_f.date
-              Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=31450.09..184771.48 rows=251966 width=346) (actual time=466.838..475.615 rows=1802 loops=1)
-                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
-                    Presorted Key: f.id
-                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
-                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
-                    Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=31448.55..177948.16 rows=251966 width=346) (actual time=466.585..472.670 rows=1824 loops=1)
-                          Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=31448.26..171496.39 rows=251966 width=327) (actual time=466.555..468.563 rows=1824 loops=1)
-                                Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=31447.97..164504.11 rows=251966 width=303) (actual time=466.535..467.902 rows=1824 loops=1)
-                                      Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=31447.53..107278.38 rows=253851 width=113) (actual time=466.444..466.996 rows=1824 loops=1)
-                                            Merge Cond: (i.feedback_id = tfl.feedback_id)
-                                            Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.013..63.102 rows=172844 loops=1)
-                                                  Buffers: shared hit=90340
-                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=394.849..394.989 rows=1894 loops=1)
-                                                  Sort Key: f.id
-                                                  Sort Method: quicksort  Memory: 18053kB
-                                                  Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=19.188..310.375 rows=254053 loops=1)
-                                                        Hash Cond: (tfl.feedback_id = f.id)
-                                                        Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.007..96.614 rows=990294 loops=1)
-                                                              Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=7.029..7.030 rows=26246 loops=1)
-                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
-                                                              Buffers: shared hit=599
-                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.010..4.112 rows=26246 loops=1)
-                                                                    Index Cond: (project_id = 1401)
-                                                                    Buffers: shared hit=599
-                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
-                                            Cache Key: f.feedback_id
-                                            Cache Mode: logical
-                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
-                                            Buffers: shared hit=412
-                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
-                                                  Index Cond: (id = f.feedback_id)
-                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
-                                                  Buffers: shared hit=412
-                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
-                                      Cache Key: tfl.tag_id
-                                      Cache Mode: logical
-                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
-                                      Buffers: shared hit=138
-                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
-                                            Index Cond: (id = tfl.tag_id)
-                                            Buffers: shared hit=138
-                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
-                                Cache Key: t.filter_id
-                                Cache Mode: logical
-                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
-                                Buffers: shared hit=42
-                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
-                                      Index Cond: (id = t.filter_id)
-                                      Buffers: shared hit=42
-Planning:
-  Buffers: shared hit=80
-Planning Time: 1.726 ms
-Execution Time: 482.000 ms
-```
-</details>
-
----
-
-### ⚠️ Round 13: Add Index on Feedback Date
-
-**🧠 LLM Analysis:**
-> The query filters on raw_f.date, but the current index on feedback.date is unused. Adding an index on feedback.date could improve filtering efficiency.
-
-**Proposed Strategy:**
-<details><summary>Show SQL & Indexes</summary>
-
-**SQL:**
-```sql
-SELECT
-  DISTINCT ON (f.id) f.id AS feedback_id,
-  raw_f.date AS raw_date,
-  raw_f.content AS raw_content,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      filter.id,
-      'name',
-      filter.name,
-      'tags',
-      jsonb_build_object('id', t.id, 'name', t.name)
-    )
-  ) AS filters,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      i.id,
-      'name',
-      i.long_description,
-      'type',
-      i.insight_type_id
-    )
-  ) AS insights
-FROM
-  processed_feedback f
-  JOIN feedback raw_f ON f.feedback_id = raw_f.id
-  JOIN insight i ON i.feedback_id = f.id
-  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
-  JOIN tag t ON t.id = tfl.tag_id
-  JOIN filter filter ON filter.id = t.filter_id
-WHERE
-  f.project_id = 1401
-  AND raw_f.date >= '2000-01-01' :: date
-  AND raw_f.date <= '2030-01-01' :: date
-GROUP BY
-  f.id,
-  raw_f.content,
-  raw_f.date
-ORDER BY
-  f.id
-LIMIT
-  100
-```
-
-**Indexes:**
-```sql
-CREATE INDEX idx_feedback_date ON feedback(date);
-```
-</details>
-
-**Result:** <span style='color:orange'>Avg: 269.43ms (Improvement: -994.01%)</span>
-<details><summary>Execution Plan</summary>
-
-```text
-Limit  (cost=30869.85..30934.29 rows=100 width=271) (actual time=457.855..486.513 rows=100 loops=1)
-  Buffers: shared hit=98318
-  ->  Unique  (cost=30869.85..193236.46 rows=251969 width=271) (actual time=457.854..486.500 rows=100 loops=1)
-        Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=30869.85..192606.53 rows=251969 width=271) (actual time=457.853..486.456 rows=100 loops=1)
-              Group Key: f.id, raw_f.content, raw_f.date
-              Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=30869.85..183787.62 rows=251969 width=347) (actual time=457.813..480.860 rows=1802 loops=1)
-                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
-                    Presorted Key: f.id
-                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
-                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
-                    Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=30868.86..176078.79 rows=251969 width=347) (actual time=457.492..477.656 rows=1824 loops=1)
-                          Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=30868.58..169626.95 rows=251969 width=328) (actual time=457.464..470.460 rows=1824 loops=1)
-                                Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251969 width=304) (actual time=457.443..458.988 rows=1824 loops=1)
-                                      Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=457.335..457.945 rows=1824 loops=1)
-                                            Merge Cond: (i.feedback_id = f.id)
-                                            Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.008..234.149 rows=172844 loops=1)
-                                                  Buffers: shared hit=90340
-                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=202.543..202.732 rows=1894 loops=1)
-                                                  Sort Key: f.id
-                                                  Sort Method: quicksort  Memory: 18053kB
-                                                  Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=16.773..161.030 rows=254053 loops=1)
-                                                        Hash Cond: (tfl.feedback_id = f.id)
-                                                        Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.005..49.347 rows=990294 loops=1)
-                                                              Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=5.978..5.979 rows=26246 loops=1)
-                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
-                                                              Buffers: shared hit=599
-                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.006..3.305 rows=26246 loops=1)
-                                                                    Index Cond: (project_id = 1401)
-                                                                    Buffers: shared hit=599
-                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=207) (actual time=0.000..0.000 rows=1 loops=1824)
-                                            Cache Key: f.feedback_id
-                                            Cache Mode: logical
-                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
-                                            Buffers: shared hit=412
-                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=207) (actual time=0.003..0.003 rows=1 loops=103)
-                                                  Index Cond: (id = f.feedback_id)
-                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
-                                                  Buffers: shared hit=412
-                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.006..0.006 rows=1 loops=1824)
-                                      Cache Key: tfl.tag_id
-                                      Cache Mode: logical
-                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
-                                      Buffers: shared hit=138
-                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.002..0.002 rows=1 loops=46)
-                                            Index Cond: (id = tfl.tag_id)
-                                            Buffers: shared hit=138
-                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
-                                Cache Key: t.filter_id
-                                Cache Mode: logical
-                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
-                                Buffers: shared hit=42
-                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.002..0.002 rows=1 loops=14)
-                                      Index Cond: (id = t.filter_id)
-                                      Buffers: shared hit=42
-Planning:
-  Buffers: shared hit=75
-Planning Time: 1.587 ms
-Execution Time: 488.085 ms
-```
-</details>
-
----
-
-### ⚠️ Round 14: Add Index on Processed Feedback Project ID
-
-**🧠 LLM Analysis:**
-> The query filters on f.project_id, but the current index on processed_feedback.project_id is unused. Adding an index on processed_feedback.project_id could improve filtering efficiency.
-
-**Proposed Strategy:**
-<details><summary>Show SQL & Indexes</summary>
-
-**SQL:**
-```sql
-SELECT
-  DISTINCT ON (f.id) f.id AS feedback_id,
-  raw_f.date AS raw_date,
-  raw_f.content AS raw_content,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      filter.id,
-      'name',
-      filter.name,
-      'tags',
-      jsonb_build_object('id', t.id, 'name', t.name)
-    )
-  ) AS filters,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      i.id,
-      'name',
-      i.long_description,
-      'type',
-      i.insight_type_id
-    )
-  ) AS insights
-FROM
-  processed_feedback f
-  JOIN feedback raw_f ON f.feedback_id = raw_f.id
-  JOIN insight i ON i.feedback_id = f.id
-  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
-  JOIN tag t ON t.id = tfl.tag_id
-  JOIN filter filter ON filter.id = t.filter_id
-WHERE
-  f.project_id = 1401
-  AND raw_f.date >= '2000-01-01' :: date
-  AND raw_f.date <= '2030-01-01' :: date
-GROUP BY
-  f.id,
-  raw_f.content,
-  raw_f.date
-ORDER BY
-  f.id
-LIMIT
-  100
-```
-
-**Indexes:**
-```sql
-CREATE INDEX idx_processed_feedback_project_id ON processed_feedback(project_id);
-```
-</details>
-
-**Result:** <span style='color:orange'>Avg: 285.56ms (Improvement: -1059.49%)</span>
-<details><summary>Execution Plan</summary>
-
-```text
-Limit  (cost=30722.96..30788.02 rows=100 width=270) (actual time=261.963..275.901 rows=100 loops=1)
-  Buffers: shared hit=98318
-  ->  Unique  (cost=30722.96..192807.36 rows=249123 width=270) (actual time=261.962..275.890 rows=100 loops=1)
-        Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=30722.96..192184.55 rows=249123 width=270) (actual time=261.961..275.853 rows=100 loops=1)
-              Group Key: f.id, raw_f.content, raw_f.date
-              Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=30722.96..183465.25 rows=249123 width=346) (actual time=261.933..270.853 rows=1802 loops=1)
-                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
-                    Presorted Key: f.id
-                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
-                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
-                    Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=30721.97..175784.88 rows=249123 width=346) (actual time=261.692..267.805 rows=1824 loops=1)
-                          Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=30721.69..169404.11 rows=249123 width=327) (actual time=261.662..263.626 rows=1824 loops=1)
-                                Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=30721.39..162482.90 rows=249123 width=303) (actual time=261.644..262.972 rows=1824 loops=1)
-                                      Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=30720.96..105528.50 rows=250989 width=113) (actual time=261.538..262.056 rows=1824 loops=1)
-                                            Merge Cond: (i.feedback_id = f.id)
-                                            Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.008..55.809 rows=172844 loops=1)
-                                                  Buffers: shared hit=90340
-                                            ->  Sort  (cost=30719.88..31002.04 rows=112862 width=32) (actual time=197.196..197.325 rows=1894 loops=1)
-                                                  Sort Key: f.id
-                                                  Sort Method: quicksort  Memory: 18053kB
-                                                  Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1958.88..21248.39 rows=112862 width=32) (actual time=19.219..158.005 rows=254053 loops=1)
-                                                        Hash Cond: (tfl.feedback_id = f.id)
-                                                        Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.006..48.812 rows=990294 loops=1)
-                                                              Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1627.71..1627.71 rows=26494 width=16) (actual time=7.654..7.655 rows=26246 loops=1)
-                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
-                                                              Buffers: shared hit=599
-                                                              ->  Index Scan using idx_processed_feedback_project_id on processed_feedback f  (cost=0.29..1627.71 rows=26494 width=16) (actual time=0.008..4.312 rows=26246 loops=1)
-                                                                    Index Cond: (project_id = 1401)
-                                                                    Buffers: shared hit=599
-                                      ->  Memoize  (cost=0.43..1.96 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
-                                            Cache Key: f.feedback_id
-                                            Cache Mode: logical
-                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
-                                            Buffers: shared hit=412
-                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.95 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
-                                                  Index Cond: (id = f.feedback_id)
-                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
-                                                  Buffers: shared hit=412
-                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
-                                      Cache Key: tfl.tag_id
-                                      Cache Mode: logical
-                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
-                                      Buffers: shared hit=138
-                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
-                                            Index Cond: (id = tfl.tag_id)
-                                            Buffers: shared hit=138
-                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
-                                Cache Key: t.filter_id
-                                Cache Mode: logical
-                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
-                                Buffers: shared hit=42
-                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
-                                      Index Cond: (id = t.filter_id)
-                                      Buffers: shared hit=42
-Planning:
-  Buffers: shared hit=84
-Planning Time: 1.637 ms
-Execution Time: 277.199 ms
-```
-</details>
-
----
-
-### ⚠️ Round 15: Rewrite Subquery to Join
-
-**🧠 LLM Analysis:**
-> The query uses multiple joins which could be optimized by rewriting subqueries to joins, potentially improving execution time by reducing nested loop operations.
-
-**Proposed Strategy:**
-<details><summary>Show SQL & Indexes</summary>
-
-**SQL:**
-```sql
-SELECT
-  DISTINCT ON (f.id) f.id AS feedback_id,
-  raw_f.date AS raw_date,
-  raw_f.content AS raw_content,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      filter.id,
-      'name',
-      filter.name,
-      'tags',
-      jsonb_build_object('id', t.id, 'name', t.name)
-    )
-  ) AS filters,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      i.id,
-      'name',
-      i.long_description,
-      'type',
-      i.insight_type_id
-    )
-  ) AS insights
-FROM
-  processed_feedback f
-  JOIN feedback raw_f ON f.feedback_id = raw_f.id
-  JOIN insight i ON i.feedback_id = f.id
-  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
-  JOIN tag t ON t.id = tfl.tag_id
-  JOIN filter filter ON filter.id = t.filter_id
-WHERE
-  f.project_id = 1401
-  AND raw_f.date >= '2000-01-01' :: date
-  AND raw_f.date <= '2030-01-01' :: date
-GROUP BY
-  f.id,
-  raw_f.content,
-  raw_f.date
-ORDER BY
-  f.id
-LIMIT
-  100
-```
-</details>
-
-**Result:** <span style='color:orange'>Avg: 274.28ms (Improvement: -1013.72%)</span>
-<details><summary>Execution Plan</summary>
-
-```text
-Limit  (cost=30869.85..30934.29 rows=100 width=270) (actual time=343.124..379.318 rows=100 loops=1)
-  Buffers: shared hit=98318
-  ->  Unique  (cost=30869.85..193236.46 rows=251969 width=270) (actual time=343.123..379.304 rows=100 loops=1)
-        Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=30869.85..192606.53 rows=251969 width=270) (actual time=343.122..379.262 rows=100 loops=1)
-              Group Key: f.id, raw_f.content, raw_f.date
-              Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=30869.85..183787.62 rows=251969 width=346) (actual time=343.084..368.791 rows=1802 loops=1)
-                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
-                    Presorted Key: f.id
-                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
-                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
-                    Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=30868.86..176078.79 rows=251969 width=346) (actual time=342.663..361.680 rows=1824 loops=1)
-                          Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=30868.58..169626.95 rows=251969 width=327) (actual time=342.625..348.849 rows=1824 loops=1)
-                                Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251969 width=303) (actual time=342.603..347.996 rows=1824 loops=1)
-                                      Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=342.510..346.881 rows=1824 loops=1)
-                                            Merge Cond: (i.feedback_id = f.id)
-                                            Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.008..127.715 rows=172844 loops=1)
-                                                  Buffers: shared hit=90340
-                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=203.215..207.091 rows=1894 loops=1)
-                                                  Sort Key: f.id
-                                                  Sort Method: quicksort  Memory: 18053kB
-                                                  Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=17.216..161.875 rows=254053 loops=1)
-                                                        Hash Cond: (tfl.feedback_id = f.id)
-                                                        Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.005..50.448 rows=990294 loops=1)
-                                                              Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=6.084..6.085 rows=26246 loops=1)
-                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
-                                                              Buffers: shared hit=599
-                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.007..3.436 rows=26246 loops=1)
-                                                                    Index Cond: (project_id = 1401)
-                                                                    Buffers: shared hit=599
-                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
-                                            Cache Key: f.feedback_id
-                                            Cache Mode: logical
-                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
-                                            Buffers: shared hit=412
-                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.003..0.003 rows=1 loops=103)
-                                                  Index Cond: (id = f.feedback_id)
-                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
-                                                  Buffers: shared hit=412
-                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
-                                      Cache Key: tfl.tag_id
-                                      Cache Mode: logical
-                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
-                                      Buffers: shared hit=138
-                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.002..0.002 rows=1 loops=46)
-                                            Index Cond: (id = tfl.tag_id)
-                                            Buffers: shared hit=138
-                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
-                                Cache Key: t.filter_id
-                                Cache Mode: logical
-                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
-                                Buffers: shared hit=42
-                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.002..0.002 rows=1 loops=14)
-                                      Index Cond: (id = t.filter_id)
-                                      Buffers: shared hit=42
-Planning:
-  Buffers: shared hit=80
-Planning Time: 1.574 ms
-Execution Time: 380.947 ms
-```
-</details>
-
----
-
-### ✅ Round 16: Use EXISTS Instead of IN
-
-**🧠 LLM Analysis:**
-> Using EXISTS instead of IN for checking existence can lead to early termination, potentially improving performance by avoiding full scans.
-
-**Proposed Strategy:**
-<details><summary>Show SQL & Indexes</summary>
-
-**SQL:**
-```sql
-SELECT
-  DISTINCT ON (f.id) f.id AS feedback_id,
-  raw_f.date AS raw_date,
-  raw_f.content AS raw_content,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      filter.id,
-      'name',
-      filter.name,
-      'tags',
-      jsonb_build_object('id', t.id, 'name', t.name)
-    )
-  ) AS filters,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      i.id,
-      'name',
-      i.long_description,
-      'type',
-      i.insight_type_id
-    )
-  ) AS insights
-FROM
-  processed_feedback f
-  JOIN feedback raw_f ON f.feedback_id = raw_f.id
-  JOIN insight i ON i.feedback_id = f.id
-  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
-  JOIN tag t ON t.id = tfl.tag_id
-  JOIN filter filter ON filter.id = t.filter_id
-WHERE
-  f.project_id = 1401
-  AND raw_f.date >= '2000-01-01' :: date
-  AND raw_f.date <= '2030-01-01' :: date
-GROUP BY
-  f.id,
-  raw_f.content,
-  raw_f.date
-ORDER BY
-  f.id
-LIMIT
-  100
-```
-</details>
-
-**Result:** <span style='color:orange'>Avg: 248.05ms (Improvement: -907.18%)</span>
-<details><summary>Execution Plan</summary>
-
-```text
-Limit  (cost=30869.85..30934.29 rows=100 width=270) (actual time=488.954..511.076 rows=100 loops=1)
-  Buffers: shared hit=98318
-  ->  Unique  (cost=30869.85..193236.46 rows=251969 width=270) (actual time=488.953..511.056 rows=100 loops=1)
-        Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=30869.85..192606.53 rows=251969 width=270) (actual time=488.952..510.994 rows=100 loops=1)
-              Group Key: f.id, raw_f.content, raw_f.date
-              Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=30869.85..183787.62 rows=251969 width=346) (actual time=488.913..502.693 rows=1802 loops=1)
-                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
-                    Presorted Key: f.id
-                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
-                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
-                    Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=30868.86..176078.79 rows=251969 width=346) (actual time=488.501..498.272 rows=1824 loops=1)
-                          Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=30868.58..169626.95 rows=251969 width=327) (actual time=488.466..491.583 rows=1824 loops=1)
-                                Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251969 width=303) (actual time=488.444..490.626 rows=1824 loops=1)
-                                      Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=488.356..489.213 rows=1824 loops=1)
-                                            Merge Cond: (i.feedback_id = f.id)
-                                            Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.008..66.601 rows=172844 loops=1)
-                                                  Buffers: shared hit=90340
-                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=411.618..411.812 rows=1894 loops=1)
-                                                  Sort Key: f.id
-                                                  Sort Method: quicksort  Memory: 18053kB
-                                                  Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=18.354..317.272 rows=254053 loops=1)
-                                                        Hash Cond: (tfl.feedback_id = f.id)
-                                                        Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.005..120.512 rows=990294 loops=1)
-                                                              Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=6.662..6.663 rows=26246 loops=1)
-                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
-                                                              Buffers: shared hit=599
-                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.007..3.674 rows=26246 loops=1)
-                                                                    Index Cond: (project_id = 1401)
-                                                                    Buffers: shared hit=599
-                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
-                                            Cache Key: f.feedback_id
-                                            Cache Mode: logical
-                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
-                                            Buffers: shared hit=412
-                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.004..0.004 rows=1 loops=103)
-                                                  Index Cond: (id = f.feedback_id)
-                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
-                                                  Buffers: shared hit=412
-                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
-                                      Cache Key: tfl.tag_id
-                                      Cache Mode: logical
-                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
-                                      Buffers: shared hit=138
-                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.003..0.003 rows=1 loops=46)
-                                            Index Cond: (id = tfl.tag_id)
-                                            Buffers: shared hit=138
-                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
-                                Cache Key: t.filter_id
-                                Cache Mode: logical
-                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
-                                Buffers: shared hit=42
-                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.002..0.002 rows=1 loops=14)
-                                      Index Cond: (id = t.filter_id)
-                                      Buffers: shared hit=42
-Planning:
-  Buffers: shared hit=80
-Planning Time: 1.644 ms
-Execution Time: 512.496 ms
-```
-</details>
-
----
-
-### ✅ Round 17: Add Index on Feedback Date
-
-**🧠 LLM Analysis:**
-> The query filters on raw_f.date, which can benefit from an index to speed up the date range filtering. This should reduce the time spent scanning the feedback table.
-
-**Proposed Strategy:**
-<details><summary>Show SQL & Indexes</summary>
-
-**SQL:**
-```sql
-SELECT
-  DISTINCT ON (f.id) f.id AS feedback_id,
-  raw_f.date AS raw_date,
-  raw_f.content AS raw_content,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      filter.id,
-      'name',
-      filter.name,
-      'tags',
-      jsonb_build_object('id', t.id, 'name', t.name)
-    )
-  ) AS filters,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      i.id,
-      'name',
-      i.long_description,
-      'type',
-      i.insight_type_id
-    )
-  ) AS insights
-FROM
-  processed_feedback f
-  JOIN feedback raw_f ON f.feedback_id = raw_f.id
-  JOIN insight i ON i.feedback_id = f.id
-  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
-  JOIN tag t ON t.id = tfl.tag_id
-  JOIN filter filter ON filter.id = t.filter_id
-WHERE
-  f.project_id = 1401
-  AND raw_f.date >= '2000-01-01' :: date
-  AND raw_f.date <= '2030-01-01' :: date
-GROUP BY
-  f.id,
-  raw_f.content,
-  raw_f.date
-ORDER BY
-  f.id
-LIMIT
-  100
-```
-
-**Indexes:**
-```sql
-CREATE INDEX idx_feedback_date ON feedback(date);
-```
-</details>
-
-**Result:** <span style='color:orange'>Avg: 246.07ms (Improvement: -899.17%)</span>
-<details><summary>Execution Plan</summary>
-
-```text
-Limit  (cost=30869.85..30934.28 rows=100 width=272) (actual time=375.291..433.564 rows=100 loops=1)
-  Buffers: shared hit=98318
-  ->  Unique  (cost=30869.85..193239.77 rows=252003 width=272) (actual time=375.290..433.550 rows=100 loops=1)
-        Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=30869.85..192609.76 rows=252003 width=272) (actual time=375.289..433.505 rows=100 loops=1)
-              Group Key: f.id, raw_f.content, raw_f.date
-              Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=30869.85..183789.66 rows=252003 width=348) (actual time=375.252..411.895 rows=1802 loops=1)
-                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
-                    Presorted Key: f.id
-                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
-                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
-                    Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=30868.86..176080.49 rows=252003 width=348) (actual time=374.823..392.640 rows=1824 loops=1)
-                          Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=30868.58..169627.80 rows=252003 width=329) (actual time=374.792..377.150 rows=1824 loops=1)
-                                Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=30868.28..162634.59 rows=252003 width=305) (actual time=374.771..376.362 rows=1824 loops=1)
-                                      Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=374.696..375.325 rows=1824 loops=1)
-                                            Merge Cond: (i.feedback_id = f.id)
-                                            Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.015..110.672 rows=172844 loops=1)
-                                                  Buffers: shared hit=90340
-                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=248.114..248.266 rows=1894 loops=1)
-                                                  Sort Key: f.id
-                                                  Sort Method: quicksort  Memory: 18053kB
-                                                  Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=27.624..197.311 rows=254053 loops=1)
-                                                        Hash Cond: (tfl.feedback_id = f.id)
-                                                        Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.009..57.824 rows=990294 loops=1)
-                                                              Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=10.674..10.675 rows=26246 loops=1)
-                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
-                                                              Buffers: shared hit=599
-                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.011..5.973 rows=26246 loops=1)
-                                                                    Index Cond: (project_id = 1401)
-                                                                    Buffers: shared hit=599
-                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=208) (actual time=0.000..0.000 rows=1 loops=1824)
-                                            Cache Key: f.feedback_id
-                                            Cache Mode: logical
-                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
-                                            Buffers: shared hit=412
-                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=208) (actual time=0.002..0.002 rows=1 loops=103)
-                                                  Index Cond: (id = f.feedback_id)
-                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
-                                                  Buffers: shared hit=412
-                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
-                                      Cache Key: tfl.tag_id
-                                      Cache Mode: logical
-                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
-                                      Buffers: shared hit=138
-                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.002..0.002 rows=1 loops=46)
-                                            Index Cond: (id = tfl.tag_id)
-                                            Buffers: shared hit=138
-                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
-                                Cache Key: t.filter_id
-                                Cache Mode: logical
-                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
-                                Buffers: shared hit=42
-                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.002..0.002 rows=1 loops=14)
-                                      Index Cond: (id = t.filter_id)
-                                      Buffers: shared hit=42
-Planning:
-  Buffers: shared hit=75
-Planning Time: 2.436 ms
-Execution Time: 434.779 ms
-```
-</details>
-
----
-
-### ⚠️ Round 18: Add Index on Processed Feedback Project ID
-
-**🧠 LLM Analysis:**
-> The query filters on f.project_id, which can benefit from an index to speed up the filtering on the processed_feedback table. This should reduce the time spent scanning the processed_feedback table.
-
-**Proposed Strategy:**
-<details><summary>Show SQL & Indexes</summary>
-
-**SQL:**
-```sql
-SELECT
-  DISTINCT ON (f.id) f.id AS feedback_id,
-  raw_f.date AS raw_date,
-  raw_f.content AS raw_content,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      filter.id,
-      'name',
-      filter.name,
-      'tags',
-      jsonb_build_object('id', t.id, 'name', t.name)
-    )
-  ) AS filters,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      i.id,
-      'name',
-      i.long_description,
-      'type',
-      i.insight_type_id
-    )
-  ) AS insights
-FROM
-  processed_feedback f
-  JOIN feedback raw_f ON f.feedback_id = raw_f.id
-  JOIN insight i ON i.feedback_id = f.id
-  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
-  JOIN tag t ON t.id = tfl.tag_id
-  JOIN filter filter ON filter.id = t.filter_id
-WHERE
-  f.project_id = 1401
-  AND raw_f.date >= '2000-01-01' :: date
-  AND raw_f.date <= '2030-01-01' :: date
-GROUP BY
-  f.id,
-  raw_f.content,
-  raw_f.date
-ORDER BY
-  f.id
-LIMIT
-  100
-```
-
-**Indexes:**
-```sql
-CREATE INDEX idx_processed_feedback_project_id ON processed_feedback(project_id);
-```
-</details>
-
-**Result:** <span style='color:orange'>Avg: 256.49ms (Improvement: -941.47%)</span>
-<details><summary>Execution Plan</summary>
-
-```text
-Limit  (cost=30830.22..30894.95 rows=100 width=270) (actual time=407.427..432.758 rows=100 loops=1)
-  Buffers: shared hit=98318
-  ->  Unique  (cost=30830.22..193277.31 rows=250942 width=270) (actual time=407.427..432.745 rows=100 loops=1)
-        Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=30830.22..192649.96 rows=250942 width=270) (actual time=407.426..432.706 rows=100 loops=1)
-              Group Key: f.id, raw_f.content, raw_f.date
-              Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=30830.22..183866.99 rows=250942 width=346) (actual time=407.398..416.635 rows=1802 loops=1)
-                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
-                    Presorted Key: f.id
-                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
-                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
-                    Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=30829.23..176168.43 rows=250942 width=346) (actual time=407.130..413.506 rows=1824 loops=1)
-                          Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=30828.94..169742.23 rows=250942 width=327) (actual time=407.097..409.202 rows=1824 loops=1)
-                                Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=30828.64..162775.55 rows=250942 width=303) (actual time=407.075..408.510 rows=1824 loops=1)
-                                      Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=30828.21..105659.48 rows=252821 width=113) (actual time=406.994..407.565 rows=1824 loops=1)
-                                            Merge Cond: (i.feedback_id = f.id)
-                                            Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.009..194.476 rows=172844 loops=1)
-                                                  Buffers: shared hit=90340
-                                            ->  Sort  (cost=30827.13..31111.34 rows=113684 width=32) (actual time=203.588..203.739 rows=1894 loops=1)
-                                                  Sort Key: f.id
-                                                  Sort Method: quicksort  Memory: 18053kB
-                                                  Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1991.20..21280.71 rows=113684 width=32) (actual time=17.908..161.663 rows=254053 loops=1)
-                                                        Hash Cond: (tfl.feedback_id = f.id)
-                                                        Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.006..50.187 rows=990294 loops=1)
-                                                              Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1657.61..1657.61 rows=26687 width=16) (actual time=6.283..6.284 rows=26246 loops=1)
-                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
-                                                              Buffers: shared hit=599
-                                                              ->  Index Scan using idx_processed_feedback_project_id on processed_feedback f  (cost=0.29..1657.61 rows=26687 width=16) (actual time=0.008..3.491 rows=26246 loops=1)
-                                                                    Index Cond: (project_id = 1401)
-                                                                    Buffers: shared hit=599
-                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
-                                            Cache Key: f.feedback_id
-                                            Cache Mode: logical
-                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
-                                            Buffers: shared hit=412
-                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
-                                                  Index Cond: (id = f.feedback_id)
-                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
-                                                  Buffers: shared hit=412
-                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
-                                      Cache Key: tfl.tag_id
-                                      Cache Mode: logical
-                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
-                                      Buffers: shared hit=138
-                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.002..0.002 rows=1 loops=46)
-                                            Index Cond: (id = tfl.tag_id)
-                                            Buffers: shared hit=138
-                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
-                                Cache Key: t.filter_id
-                                Cache Mode: logical
-                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
-                                Buffers: shared hit=42
-                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.002..0.002 rows=1 loops=14)
-                                      Index Cond: (id = t.filter_id)
-                                      Buffers: shared hit=42
-Planning:
-  Buffers: shared hit=80
-Planning Time: 1.663 ms
-Execution Time: 441.590 ms
-```
-</details>
-
----
-
-### ✅ Round 19: Add Index on Tag Feedback Link Feedback ID
-
-**🧠 LLM Analysis:**
-> The query joins on tfl.feedback_id, which can benefit from an index to speed up the join operation. This should reduce the time spent scanning the tag_feedback_link table.
-
-**Proposed Strategy:**
-<details><summary>Show SQL & Indexes</summary>
-
-**SQL:**
-```sql
-SELECT
-  DISTINCT ON (f.id) f.id AS feedback_id,
-  raw_f.date AS raw_date,
-  raw_f.content AS raw_content,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      filter.id,
-      'name',
-      filter.name,
-      'tags',
-      jsonb_build_object('id', t.id, 'name', t.name)
-    )
-  ) AS filters,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      i.id,
-      'name',
-      i.long_description,
-      'type',
-      i.insight_type_id
-    )
-  ) AS insights
-FROM
-  processed_feedback f
-  JOIN feedback raw_f ON f.feedback_id = raw_f.id
-  JOIN insight i ON i.feedback_id = f.id
-  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
-  JOIN tag t ON t.id = tfl.tag_id
-  JOIN filter filter ON filter.id = t.filter_id
-WHERE
-  f.project_id = 1401
-  AND raw_f.date >= '2000-01-01' :: date
-  AND raw_f.date <= '2030-01-01' :: date
-GROUP BY
-  f.id,
-  raw_f.content,
-  raw_f.date
-ORDER BY
-  f.id
-LIMIT
-  100
-```
-
-**Indexes:**
-```sql
-CREATE INDEX idx_tag_feedback_link_feedback_id ON tag_feedback_link(feedback_id);
-```
-</details>
-
-**Result:** <span style='color:orange'>Avg: 28.02ms (Improvement: -13.76%)</span>
-<details><summary>Execution Plan</summary>
-
-```text
-Limit  (cost=3.47..79.46 rows=100 width=270) (actual time=0.764..12.706 rows=100 loops=1)
-  Buffers: shared hit=1611
-  ->  Unique  (cost=3.47..191473.56 rows=251969 width=270) (actual time=0.764..12.695 rows=100 loops=1)
-        Buffers: shared hit=1611
-        ->  GroupAggregate  (cost=3.47..190843.64 rows=251969 width=270) (actual time=0.763..12.662 rows=100 loops=1)
-              Group Key: f.id, raw_f.content, raw_f.date
-              Buffers: shared hit=1611
-              ->  Incremental Sort  (cost=3.47..182024.73 rows=251969 width=346) (actual time=0.701..7.627 rows=1802 loops=1)
-                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
-                    Presorted Key: f.id
-                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
-                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
-                    Buffers: shared hit=1611
-                    ->  Nested Loop  (cost=2.28..174315.90 rows=251969 width=346) (actual time=0.383..6.225 rows=1824 loops=1)
+                    Buffers: shared hit=1507
+                    ->  Nested Loop  (cost=2.28..160927.35 rows=251969 width=346) (actual time=0.140..6.446 rows=1824 loops=1)
                           Join Filter: (f.id = i.feedback_id)
-                          Buffers: shared hit=1611
-                          ->  Nested Loop  (cost=1.85..114103.52 rows=113300 width=265) (actual time=0.039..1.606 rows=1116 loops=1)
-                                Buffers: shared hit=1173
-                                ->  Nested Loop  (cost=1.56..111114.87 rows=113300 width=246) (actual time=0.033..1.254 rows=1116 loops=1)
-                                      Buffers: shared hit=1131
-                                      ->  Nested Loop  (cost=1.27..107625.23 rows=113300 width=222) (actual time=0.021..0.788 rows=1116 loops=1)
-                                            Buffers: shared hit=993
-                                            ->  Nested Loop  (cost=0.84..56772.51 rows=26597 width=206) (actual time=0.016..0.298 rows=110 loops=1)
+                          Buffers: shared hit=1507
+                          ->  Nested Loop  (cost=1.85..99352.12 rows=113300 width=265) (actual time=0.031..1.578 rows=1116 loops=1)
+                                Buffers: shared hit=1069
+                                ->  Nested Loop  (cost=1.56..96363.47 rows=113300 width=246) (actual time=0.027..1.202 rows=1116 loops=1)
+                                      Buffers: shared hit=1027
+                                      ->  Nested Loop  (cost=1.27..92835.88 rows=113300 width=222) (actual time=0.017..0.725 rows=1116 loops=1)
+                                            Buffers: shared hit=889
+                                            ->  Nested Loop  (cost=0.84..56772.51 rows=26597 width=206) (actual time=0.014..0.329 rows=110 loops=1)
                                                   Buffers: shared hit=553
-                                                  ->  Index Scan using idx_processed_feedback_project_id_id on processed_feedback f  (cost=0.42..5092.29 rows=26796 width=16) (actual time=0.010..0.093 rows=110 loops=1)
+                                                  ->  Index Scan using idx_processed_feedback_project_id_id on processed_feedback f  (cost=0.42..5092.29 rows=26796 width=16) (actual time=0.009..0.083 rows=110 loops=1)
                                                         Index Cond: (project_id = 1401)
                                                         Buffers: shared hit=113
-                                                  ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.001..0.001 rows=1 loops=110)
+                                                  ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=110)
                                                         Index Cond: (id = f.feedback_id)
                                                         Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
                                                         Buffers: shared hit=440
-                                            ->  Index Scan using idx_tag_feedback_link_feedback_id on tag_feedback_link tfl  (cost=0.42..1.81 rows=10 width=16) (actual time=0.002..0.003 rows=10 loops=110)
+                                            ->  Index Only Scan using idx_tag_feedback_link_covering on tag_feedback_link tfl  (cost=0.42..1.26 rows=10 width=16) (actual time=0.001..0.002 rows=10 loops=110)
                                                   Index Cond: (feedback_id = f.id)
-                                                  Buffers: shared hit=440
+                                                  Heap Fetches: 0
+                                                  Buffers: shared hit=336
                                       ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1116)
                                             Cache Key: tfl.tag_id
                                             Cache Mode: logical
                                             Hits: 1070  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
                                             Buffers: shared hit=138
-                                            ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.002..0.002 rows=1 loops=46)
+                                            ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
                                                   Index Cond: (id = tfl.tag_id)
                                                   Buffers: shared hit=138
                                 ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1116)
@@ -2751,7 +1736,7 @@ Limit  (cost=3.47..79.46 rows=100 width=270) (actual time=0.764..12.706 rows=100
                                       ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
                                             Index Cond: (id = t.filter_id)
                                             Buffers: shared hit=42
-                          ->  Memoize  (cost=0.43..0.56 rows=3 width=97) (actual time=0.001..0.001 rows=2 loops=1116)
+                          ->  Memoize  (cost=0.43..0.56 rows=3 width=97) (actual time=0.000..0.001 rows=2 loops=1116)
                                 Cache Key: tfl.feedback_id
                                 Cache Mode: logical
                                 Hits: 1006  Misses: 110  Evictions: 0  Overflows: 0  Memory Usage: 19kB
@@ -2761,17 +1746,17 @@ Limit  (cost=3.47..79.46 rows=100 width=270) (actual time=0.764..12.706 rows=100
                                       Buffers: shared hit=438
 Planning:
   Buffers: shared hit=98
-Planning Time: 1.979 ms
-Execution Time: 12.757 ms
+Planning Time: 2.159 ms
+Execution Time: 13.325 ms
 ```
 </details>
 
 ---
 
-### ⚠️ Round 20: Rewrite Join Order
+### ✅ Round 12: Rewrite Join Order for Filter Efficiency
 
 **🧠 LLM Analysis:**
-> Reordering the joins to start with the smallest tables can reduce the initial dataset size and improve performance. This approach targets the join order to optimize the execution plan.
+> Rewriting the join order to prioritize smaller tables like filter and tag can reduce the number of rows processed early in the execution plan, potentially improving performance.
 
 **Proposed Strategy:**
 <details><summary>Show SQL & Indexes</summary>
@@ -2803,9 +1788,9 @@ SELECT
     )
   ) AS insights
 FROM
-  tag_feedback_link tfl
-  JOIN tag t ON t.id = tfl.tag_id
-  JOIN filter filter ON filter.id = t.filter_id
+  filter
+  JOIN tag t ON filter.id = t.filter_id
+  JOIN tag_feedback_link tfl ON t.id = tfl.tag_id
   JOIN processed_feedback f ON tfl.feedback_id = f.id
   JOIN feedback raw_f ON f.feedback_id = raw_f.id
   JOIN insight i ON i.feedback_id = f.id
@@ -2824,47 +1809,47 @@ LIMIT
 ```
 </details>
 
-**Result:** <span style='color:orange'>Avg: 256.60ms (Improvement: -941.91%)</span>
+**Result:** <span style='color:orange'>Avg: 253.30ms (Improvement: -983.90%)</span>
 <details><summary>Execution Plan</summary>
 
 ```text
-Limit  (cost=31450.09..31514.69 rows=100 width=270) (actual time=284.094..332.597 rows=100 loops=1)
+Limit  (cost=31450.09..31514.69 rows=100 width=270) (actual time=269.526..283.522 rows=100 loops=1)
   Buffers: shared hit=98318
-  ->  Unique  (cost=31450.09..194220.20 rows=251966 width=270) (actual time=284.093..332.585 rows=100 loops=1)
+  ->  Unique  (cost=31450.09..194220.20 rows=251966 width=270) (actual time=269.524..283.489 rows=100 loops=1)
         Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=31450.09..193590.29 rows=251966 width=270) (actual time=284.092..332.546 rows=100 loops=1)
+        ->  GroupAggregate  (cost=31450.09..193590.29 rows=251966 width=270) (actual time=269.523..283.451 rows=100 loops=1)
               Group Key: f.id, raw_f.content, raw_f.date
               Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=31450.09..184771.48 rows=251966 width=346) (actual time=284.066..327.570 rows=1802 loops=1)
+              ->  Incremental Sort  (cost=31450.09..184771.48 rows=251966 width=346) (actual time=269.484..278.502 rows=1802 loops=1)
                     Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
                     Presorted Key: f.id
                     Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
                     Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
                     Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=31448.55..177948.16 rows=251966 width=346) (actual time=283.827..310.039 rows=1824 loops=1)
+                    ->  Nested Loop  (cost=31448.55..177948.16 rows=251966 width=346) (actual time=269.244..275.426 rows=1824 loops=1)
                           Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=31448.26..171496.39 rows=251966 width=327) (actual time=283.800..285.821 rows=1824 loops=1)
+                          ->  Nested Loop  (cost=31448.26..171496.39 rows=251966 width=327) (actual time=269.214..271.226 rows=1824 loops=1)
                                 Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=31447.97..164504.11 rows=251966 width=303) (actual time=283.782..285.166 rows=1824 loops=1)
+                                ->  Nested Loop  (cost=31447.97..164504.11 rows=251966 width=303) (actual time=269.195..270.572 rows=1824 loops=1)
                                       Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=31447.53..107278.38 rows=253851 width=113) (actual time=283.700..284.247 rows=1824 loops=1)
+                                      ->  Merge Join  (cost=31447.53..107278.38 rows=253851 width=113) (actual time=269.106..269.651 rows=1824 loops=1)
                                             Merge Cond: (i.feedback_id = tfl.feedback_id)
                                             Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.009..74.124 rows=172844 loops=1)
+                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.010..58.545 rows=172844 loops=1)
                                                   Buffers: shared hit=90340
-                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=201.061..201.204 rows=1894 loops=1)
+                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=201.967..202.099 rows=1894 loops=1)
                                                   Sort Key: tfl.feedback_id
                                                   Sort Method: quicksort  Memory: 18053kB
                                                   Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=17.748..159.661 rows=254053 loops=1)
+                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=18.524..161.245 rows=254053 loops=1)
                                                         Hash Cond: (tfl.feedback_id = f.id)
                                                         Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.005..49.994 rows=990294 loops=1)
+                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.006..49.895 rows=990294 loops=1)
                                                               Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=6.590..6.591 rows=26246 loops=1)
+                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=6.299..6.300 rows=26246 loops=1)
                                                               Buckets: 32768  Batches: 1  Memory Usage: 1487kB
                                                               Buffers: shared hit=599
-                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.007..3.629 rows=26246 loops=1)
+                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.008..3.446 rows=26246 loops=1)
                                                                     Index Cond: (project_id = 1401)
                                                                     Buffers: shared hit=599
                                       ->  Memoize  (cost=0.43..1.94 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
@@ -2873,346 +1858,6 @@ Limit  (cost=31450.09..31514.69 rows=100 width=270) (actual time=284.094..332.59
                                             Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
                                             Buffers: shared hit=412
                                             ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
-                                                  Index Cond: (id = f.feedback_id)
-                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
-                                                  Buffers: shared hit=412
-                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
-                                      Cache Key: tfl.tag_id
-                                      Cache Mode: logical
-                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
-                                      Buffers: shared hit=138
-                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
-                                            Index Cond: (id = tfl.tag_id)
-                                            Buffers: shared hit=138
-                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
-                                Cache Key: t.filter_id
-                                Cache Mode: logical
-                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
-                                Buffers: shared hit=42
-                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
-                                      Index Cond: (id = t.filter_id)
-                                      Buffers: shared hit=42
-Planning:
-  Buffers: shared hit=80
-Planning Time: 1.826 ms
-Execution Time: 333.607 ms
-```
-</details>
-
----
-
-### ❌ Round 21: Add Index on Insight Feedback ID
-
-**🧠 LLM Analysis:**
-> The JOIN between insight and processed_feedback on feedback_id is a potential bottleneck. Adding an index on insight.feedback_id can improve the efficiency of this join.
-
-**Proposed Strategy:**
-<details><summary>Show SQL & Indexes</summary>
-
-**SQL:**
-```sql
-SELECT
-  DISTINCT ON (f.id) f.id AS feedback_id,
-  raw_f.date AS raw_date,
-  raw_f.content AS raw_content,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      filter.id,
-      'name',
-      filter.name,
-      'tags',
-      jsonb_build_object('id', t.id, 'name', t.name)
-    )
-  ) AS filters,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      i.id,
-      'name',
-      i.long_description,
-      'type',
-      i.insight_type_id
-    )
-  ) AS insights
-FROM
-  processed_feedback f
-  JOIN feedback raw_f ON f.feedback_id = raw_f.id
-  JOIN insight i ON i.feedback_id = f.id
-  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
-  JOIN tag t ON t.id = tfl.tag_id
-  JOIN filter filter ON filter.id = t.filter_id
-WHERE
-  f.project_id = 1401
-  AND raw_f.date >= '2000-01-01' :: date
-  AND raw_f.date <= '2030-01-01' :: date
-GROUP BY
-  f.id,
-  raw_f.content,
-  raw_f.date
-ORDER BY
-  f.id
-LIMIT
-  100
-```
-
-**Indexes:**
-```sql
-CREATE INDEX idx_insight_feedback_id ON insight(feedback_id);
-```
-</details>
-
-**Failed:** Runtime Error: error returned from database: current transaction is aborted, commands ignored until end of transaction block
-
----
-
-### ⚠️ Round 22: Add Composite Index on Feedback Date and ID
-
-**🧠 LLM Analysis:**
-> The WHERE clause filters feedback by date range, and the JOIN uses feedback_id. A composite index on feedback(date, id) can optimize both filtering and joining.
-
-**Proposed Strategy:**
-<details><summary>Show SQL & Indexes</summary>
-
-**SQL:**
-```sql
-SELECT
-  DISTINCT ON (f.id) f.id AS feedback_id,
-  raw_f.date AS raw_date,
-  raw_f.content AS raw_content,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      filter.id,
-      'name',
-      filter.name,
-      'tags',
-      jsonb_build_object('id', t.id, 'name', t.name)
-    )
-  ) AS filters,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      i.id,
-      'name',
-      i.long_description,
-      'type',
-      i.insight_type_id
-    )
-  ) AS insights
-FROM
-  processed_feedback f
-  JOIN feedback raw_f ON f.feedback_id = raw_f.id
-  JOIN insight i ON i.feedback_id = f.id
-  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
-  JOIN tag t ON t.id = tfl.tag_id
-  JOIN filter filter ON filter.id = t.filter_id
-WHERE
-  f.project_id = 1401
-  AND raw_f.date >= '2000-01-01' :: date
-  AND raw_f.date <= '2030-01-01' :: date
-GROUP BY
-  f.id,
-  raw_f.content,
-  raw_f.date
-ORDER BY
-  f.id
-LIMIT
-  100
-```
-
-**Indexes:**
-```sql
-CREATE INDEX idx_feedback_date_id ON feedback(date, id);
-```
-</details>
-
-**Result:** <span style='color:orange'>Avg: 258.28ms (Improvement: -948.75%)</span>
-<details><summary>Execution Plan</summary>
-
-```text
-Limit  (cost=30869.85..30934.30 rows=100 width=272) (actual time=293.667..314.731 rows=100 loops=1)
-  Buffers: shared hit=98318
-  ->  Unique  (cost=30869.85..193232.65 rows=251930 width=272) (actual time=293.666..314.713 rows=100 loops=1)
-        Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=30869.85..192602.83 rows=251930 width=272) (actual time=293.666..314.652 rows=100 loops=1)
-              Group Key: f.id, raw_f.content, raw_f.date
-              Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=30869.85..183785.28 rows=251930 width=348) (actual time=293.636..306.898 rows=1802 loops=1)
-                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
-                    Presorted Key: f.id
-                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
-                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
-                    Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=30868.86..176076.84 rows=251930 width=348) (actual time=293.222..302.555 rows=1824 loops=1)
-                          Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=30868.58..169625.97 rows=251930 width=329) (actual time=293.182..296.223 rows=1824 loops=1)
-                                Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251930 width=305) (actual time=293.160..295.301 rows=1824 loops=1)
-                                      Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=293.066..293.907 rows=1824 loops=1)
-                                            Merge Cond: (i.feedback_id = f.id)
-                                            Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.009..74.303 rows=172844 loops=1)
-                                                  Buffers: shared hit=90340
-                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=208.371..208.557 rows=1894 loops=1)
-                                                  Sort Key: f.id
-                                                  Sort Method: quicksort  Memory: 18053kB
-                                                  Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=17.688..161.533 rows=254053 loops=1)
-                                                        Hash Cond: (tfl.feedback_id = f.id)
-                                                        Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.006..49.916 rows=990294 loops=1)
-                                                              Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=6.190..6.190 rows=26246 loops=1)
-                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
-                                                              Buffers: shared hit=599
-                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.008..3.426 rows=26246 loops=1)
-                                                                    Index Cond: (project_id = 1401)
-                                                                    Buffers: shared hit=599
-                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=208) (actual time=0.000..0.000 rows=1 loops=1824)
-                                            Cache Key: f.feedback_id
-                                            Cache Mode: logical
-                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
-                                            Buffers: shared hit=412
-                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=208) (actual time=0.004..0.004 rows=1 loops=103)
-                                                  Index Cond: (id = f.feedback_id)
-                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
-                                                  Buffers: shared hit=412
-                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
-                                      Cache Key: tfl.tag_id
-                                      Cache Mode: logical
-                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
-                                      Buffers: shared hit=138
-                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.002..0.002 rows=1 loops=46)
-                                            Index Cond: (id = tfl.tag_id)
-                                            Buffers: shared hit=138
-                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
-                                Cache Key: t.filter_id
-                                Cache Mode: logical
-                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
-                                Buffers: shared hit=42
-                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.002..0.002 rows=1 loops=14)
-                                      Index Cond: (id = t.filter_id)
-                                      Buffers: shared hit=42
-Planning:
-  Buffers: shared hit=75
-Planning Time: 1.746 ms
-Execution Time: 315.964 ms
-```
-</details>
-
----
-
-### ⚠️ Round 23: Add Partial Index on Processed Feedback Project ID
-
-**🧠 LLM Analysis:**
-> The WHERE clause filters processed_feedback by project_id. A partial index on processed_feedback(project_id) for project_id = 1401 can reduce the index size and improve scan performance.
-
-**Proposed Strategy:**
-<details><summary>Show SQL & Indexes</summary>
-
-**SQL:**
-```sql
-SELECT
-  DISTINCT ON (f.id) f.id AS feedback_id,
-  raw_f.date AS raw_date,
-  raw_f.content AS raw_content,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      filter.id,
-      'name',
-      filter.name,
-      'tags',
-      jsonb_build_object('id', t.id, 'name', t.name)
-    )
-  ) AS filters,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      i.id,
-      'name',
-      i.long_description,
-      'type',
-      i.insight_type_id
-    )
-  ) AS insights
-FROM
-  processed_feedback f
-  JOIN feedback raw_f ON f.feedback_id = raw_f.id
-  JOIN insight i ON i.feedback_id = f.id
-  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
-  JOIN tag t ON t.id = tfl.tag_id
-  JOIN filter filter ON filter.id = t.filter_id
-WHERE
-  f.project_id = 1401
-  AND raw_f.date >= '2000-01-01' :: date
-  AND raw_f.date <= '2030-01-01' :: date
-GROUP BY
-  f.id,
-  raw_f.content,
-  raw_f.date
-ORDER BY
-  f.id
-LIMIT
-  100
-```
-
-**Indexes:**
-```sql
-CREATE INDEX idx_processed_feedback_project_id_partial ON processed_feedback(project_id) WHERE project_id = 1401;
-```
-</details>
-
-**Result:** <span style='color:orange'>Avg: 253.78ms (Improvement: -930.46%)</span>
-<details><summary>Execution Plan</summary>
-
-```text
-Limit  (cost=30630.06..30695.34 rows=100 width=270) (actual time=264.188..278.279 rows=100 loops=1)
-  Buffers: shared hit=98317
-  ->  Unique  (cost=30630.06..192498.67 rows=247960 width=270) (actual time=264.187..278.267 rows=100 loops=1)
-        Buffers: shared hit=98317
-        ->  GroupAggregate  (cost=30630.06..191878.77 rows=247960 width=270) (actual time=264.186..278.231 rows=100 loops=1)
-              Group Key: f.id, raw_f.content, raw_f.date
-              Buffers: shared hit=98317
-              ->  Incremental Sort  (cost=30630.06..183200.17 rows=247960 width=346) (actual time=264.157..273.247 rows=1802 loops=1)
-                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
-                    Presorted Key: f.id
-                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
-                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
-                    Buffers: shared hit=98317
-                    ->  Nested Loop  (cost=30629.07..175531.44 rows=247960 width=346) (actual time=263.880..270.102 rows=1824 loops=1)
-                          Buffers: shared hit=98317
-                          ->  Nested Loop  (cost=30628.78..169179.71 rows=247960 width=327) (actual time=263.850..265.893 rows=1824 loops=1)
-                                Buffers: shared hit=98275
-                                ->  Nested Loop  (cost=30628.49..162287.57 rows=247960 width=303) (actual time=263.832..265.220 rows=1824 loops=1)
-                                      Buffers: shared hit=98137
-                                      ->  Merge Join  (cost=30628.05..105420.80 rows=249817 width=113) (actual time=263.738..264.304 rows=1824 loops=1)
-                                            Merge Cond: (i.feedback_id = f.id)
-                                            Buffers: shared hit=97725
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.009..57.472 rows=172844 loops=1)
-                                                  Buffers: shared hit=90340
-                                            ->  Sort  (cost=30626.98..30907.81 rows=112333 width=32) (actual time=197.911..198.036 rows=1894 loops=1)
-                                                  Sort Key: f.id
-                                                  Sort Method: quicksort  Memory: 18053kB
-                                                  Buffers: shared hit=7385
-                                                  ->  Hash Join  (cost=1914.18..21203.69 rows=112333 width=32) (actual time=17.699..157.552 rows=254053 loops=1)
-                                                        Hash Cond: (tfl.feedback_id = f.id)
-                                                        Buffers: shared hit=7385
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.006..48.825 rows=990294 loops=1)
-                                                              Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1584.56..1584.56 rows=26370 width=16) (actual time=6.462..6.462 rows=26246 loops=1)
-                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
-                                                              Buffers: shared hit=598
-                                                              ->  Index Scan using idx_processed_feedback_project_id_partial on processed_feedback f  (cost=0.29..1584.56 rows=26370 width=16) (actual time=0.009..3.620 rows=26246 loops=1)
-                                                                    Buffers: shared hit=598
-                                      ->  Memoize  (cost=0.43..1.96 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
-                                            Cache Key: f.feedback_id
-                                            Cache Mode: logical
-                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
-                                            Buffers: shared hit=412
-                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.95 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
                                                   Index Cond: (id = f.feedback_id)
                                                   Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
                                                   Buffers: shared hit=412
@@ -3235,104 +1880,16 @@ Limit  (cost=30630.06..30695.34 rows=100 width=270) (actual time=264.188..278.27
 Planning:
   Buffers: shared hit=80
 Planning Time: 1.698 ms
-Execution Time: 279.546 ms
+Execution Time: 284.744 ms
 ```
 </details>
 
 ---
 
-### ❌ Round 24: Rewrite Join with EXISTS
+### ✅ Round 13: Index on Feedback Date
 
 **🧠 LLM Analysis:**
-> The current query uses multiple JOINs which might be inefficient. Using EXISTS for checking the presence of related records can reduce the need for aggregating large datasets.
-
-**Proposed Strategy:**
-<details><summary>Show SQL & Indexes</summary>
-
-**SQL:**
-```sql
-SELECT
-  DISTINCT ON (f.id) f.id AS feedback_id,
-  raw_f.date AS raw_date,
-  raw_f.content AS raw_content,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      filter.id,
-      'name',
-      filter.name,
-      'tags',
-      jsonb_build_object('id', t.id, 'name', t.name)
-    )
-  ) AS filters,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      i.id,
-      'name',
-      i.long_description,
-      'type',
-      i.insight_type_id
-    )
-  ) AS insights
-FROM
-  processed_feedback f
-  JOIN feedback raw_f ON f.feedback_id = raw_f.id
-WHERE
-  EXISTS (
-    SELECT
-      1
-    FROM
-      insight i
-    WHERE
-      i.feedback_id = f.id
-  )
-  AND EXISTS (
-    SELECT
-      1
-    FROM
-      tag_feedback_link tfl
-    WHERE
-      tfl.feedback_id = f.id
-  )
-  AND EXISTS (
-    SELECT
-      1
-    FROM
-      tag t
-    WHERE
-      t.id = tfl.tag_id
-  )
-  AND EXISTS (
-    SELECT
-      1
-    FROM
-      filter filter
-    WHERE
-      filter.id = t.filter_id
-  )
-  AND f.project_id = 1401
-  AND raw_f.date >= '2000-01-01' :: date
-  AND raw_f.date <= '2030-01-01' :: date
-GROUP BY
-  f.id,
-  raw_f.content,
-  raw_f.date
-ORDER BY
-  f.id
-LIMIT
-  100
-```
-</details>
-
-**Failed:** Runtime Error: error returned from database: missing FROM-clause entry for table "filter"
-
----
-
-### ⚠️ Round 25: Add Index on Processed Feedback Project ID
-
-**🧠 LLM Analysis:**
-> The query filters on f.project_id, which is a potential bottleneck due to lack of an index. Adding an index on project_id can speed up the filtering process.
+> The query filters on raw_f.date, which can benefit from an index to speed up the filtering process. The current index on feedback (idx_my_feedback_date) is unused, indicating a potential mismatch in query requirements.
 
 **Proposed Strategy:**
 <details><summary>Show SQL & Indexes</summary>
@@ -3386,197 +1943,59 @@ LIMIT
 
 **Indexes:**
 ```sql
-CREATE INDEX idx_processed_feedback_project_id ON processed_feedback(project_id);
+CREATE INDEX idx_feedback_date_range ON feedback(date);
 ```
 </details>
 
-**Result:** <span style='color:orange'>Avg: 253.42ms (Improvement: -929.00%)</span>
+**Result:** <span style='color:orange'>Avg: 244.07ms (Improvement: -944.38%)</span>
 <details><summary>Execution Plan</summary>
 
 ```text
-Limit  (cost=30601.54..30667.11 rows=100 width=270) (actual time=264.158..280.891 rows=100 loops=1)
+Limit  (cost=30869.85..30934.31 rows=100 width=270) (actual time=318.744..333.195 rows=100 loops=1)
   Buffers: shared hit=98318
-  ->  Unique  (cost=30601.54..192179.92 rows=246427 width=270) (actual time=264.157..280.876 rows=100 loops=1)
+  ->  Unique  (cost=30869.85..193226.90 rows=251871 width=270) (actual time=318.743..333.181 rows=100 loops=1)
         Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=30601.54..191563.85 rows=246427 width=270) (actual time=264.156..280.827 rows=100 loops=1)
+        ->  GroupAggregate  (cost=30869.85..192597.22 rows=251871 width=270) (actual time=318.742..333.138 rows=100 loops=1)
               Group Key: f.id, raw_f.content, raw_f.date
               Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=30601.54..182938.90 rows=246427 width=346) (actual time=264.127..274.895 rows=1802 loops=1)
+              ->  Incremental Sort  (cost=30869.85..183781.74 rows=251871 width=346) (actual time=318.706..327.883 rows=1802 loops=1)
                     Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
                     Presorted Key: f.id
                     Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
                     Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
                     Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=30600.56..175285.50 rows=246427 width=346) (actual time=263.832..271.467 rows=1824 loops=1)
+                    ->  Nested Loop  (cost=30868.86..176073.89 rows=251871 width=346) (actual time=318.466..324.787 rows=1824 loops=1)
                           Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=30600.27..168972.05 rows=246427 width=327) (actual time=263.803..266.401 rows=1824 loops=1)
+                          ->  Nested Loop  (cost=30868.58..169624.50 rows=251871 width=327) (actual time=318.437..320.517 rows=1824 loops=1)
                                 Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=30599.98..162118.24 rows=246427 width=303) (actual time=263.784..265.497 rows=1824 loops=1)
+                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251871 width=303) (actual time=318.418..319.865 rows=1824 loops=1)
                                       Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=30599.54..105372.71 rows=248271 width=113) (actual time=263.695..264.389 rows=1824 loops=1)
+                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=318.326..318.901 rows=1824 loops=1)
                                             Merge Cond: (i.feedback_id = f.id)
                                             Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.013..59.070 rows=172844 loops=1)
+                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.008..59.303 rows=172844 loops=1)
                                                   Buffers: shared hit=90340
-                                            ->  Sort  (cost=30598.47..30877.57 rows=111639 width=32) (actual time=195.791..195.940 rows=1894 loops=1)
+                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=250.359..250.497 rows=1894 loops=1)
                                                   Sort Key: f.id
                                                   Sort Method: quicksort  Memory: 18053kB
                                                   Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1948.88..21238.39 rows=111639 width=32) (actual time=17.844..155.888 rows=254053 loops=1)
+                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=18.099..207.506 rows=254053 loops=1)
                                                         Hash Cond: (tfl.feedback_id = f.id)
                                                         Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.008..48.439 rows=990294 loops=1)
+                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.005..50.253 rows=990294 loops=1)
                                                               Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1621.29..1621.29 rows=26207 width=16) (actual time=6.290..6.291 rows=26246 loops=1)
+                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=6.110..6.111 rows=26246 loops=1)
                                                               Buckets: 32768  Batches: 1  Memory Usage: 1487kB
                                                               Buffers: shared hit=599
-                                                              ->  Index Scan using idx_processed_feedback_project_id on processed_feedback f  (cost=0.29..1621.29 rows=26207 width=16) (actual time=0.009..3.534 rows=26246 loops=1)
+                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.007..3.339 rows=26246 loops=1)
                                                                     Index Cond: (project_id = 1401)
                                                                     Buffers: shared hit=599
-                                      ->  Memoize  (cost=0.43..1.97 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
+                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
                                             Cache Key: f.feedback_id
                                             Cache Mode: logical
                                             Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
                                             Buffers: shared hit=412
-                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.96 rows=1 width=206) (actual time=0.003..0.003 rows=1 loops=103)
-                                                  Index Cond: (id = f.feedback_id)
-                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
-                                                  Buffers: shared hit=412
-                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
-                                      Cache Key: tfl.tag_id
-                                      Cache Mode: logical
-                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
-                                      Buffers: shared hit=138
-                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.002..0.002 rows=1 loops=46)
-                                            Index Cond: (id = tfl.tag_id)
-                                            Buffers: shared hit=138
-                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
-                                Cache Key: t.filter_id
-                                Cache Mode: logical
-                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
-                                Buffers: shared hit=42
-                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.002..0.002 rows=1 loops=14)
-                                      Index Cond: (id = t.filter_id)
-                                      Buffers: shared hit=42
-Planning:
-  Buffers: shared hit=80
-Planning Time: 2.844 ms
-Execution Time: 282.212 ms
-```
-</details>
-
----
-
-### ⚠️ Round 26: Add Composite Index on Feedback Date and ID
-
-**🧠 LLM Analysis:**
-> The query filters on raw_f.date and joins on raw_f.id. A composite index on these columns can improve both filtering and join performance.
-
-**Proposed Strategy:**
-<details><summary>Show SQL & Indexes</summary>
-
-**SQL:**
-```sql
-SELECT
-  DISTINCT ON (f.id) f.id AS feedback_id,
-  raw_f.date AS raw_date,
-  raw_f.content AS raw_content,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      filter.id,
-      'name',
-      filter.name,
-      'tags',
-      jsonb_build_object('id', t.id, 'name', t.name)
-    )
-  ) AS filters,
-  jsonb_agg(
-    DISTINCT jsonb_build_object(
-      'id',
-      i.id,
-      'name',
-      i.long_description,
-      'type',
-      i.insight_type_id
-    )
-  ) AS insights
-FROM
-  processed_feedback f
-  JOIN feedback raw_f ON f.feedback_id = raw_f.id
-  JOIN insight i ON i.feedback_id = f.id
-  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
-  JOIN tag t ON t.id = tfl.tag_id
-  JOIN filter filter ON filter.id = t.filter_id
-WHERE
-  f.project_id = 1401
-  AND raw_f.date >= '2000-01-01' :: date
-  AND raw_f.date <= '2030-01-01' :: date
-GROUP BY
-  f.id,
-  raw_f.content,
-  raw_f.date
-ORDER BY
-  f.id
-LIMIT
-  100
-```
-
-**Indexes:**
-```sql
-CREATE INDEX idx_feedback_date_id ON feedback(date, id);
-```
-</details>
-
-**Result:** <span style='color:orange'>Avg: 268.72ms (Improvement: -991.13%)</span>
-<details><summary>Execution Plan</summary>
-
-```text
-Limit  (cost=30869.85..30934.30 rows=100 width=273) (actual time=455.104..469.497 rows=100 loops=1)
-  Buffers: shared hit=98318
-  ->  Unique  (cost=30869.85..193234.31 rows=251947 width=273) (actual time=455.103..469.486 rows=100 loops=1)
-        Buffers: shared hit=98318
-        ->  GroupAggregate  (cost=30869.85..192604.44 rows=251947 width=273) (actual time=455.102..469.450 rows=100 loops=1)
-              Group Key: f.id, raw_f.content, raw_f.date
-              Buffers: shared hit=98318
-              ->  Incremental Sort  (cost=30869.85..183786.30 rows=251947 width=349) (actual time=455.074..464.293 rows=1802 loops=1)
-                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
-                    Presorted Key: f.id
-                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
-                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
-                    Buffers: shared hit=98318
-                    ->  Nested Loop  (cost=30868.86..176077.69 rows=251947 width=349) (actual time=454.830..461.027 rows=1824 loops=1)
-                          Buffers: shared hit=98318
-                          ->  Nested Loop  (cost=30868.58..169626.40 rows=251947 width=330) (actual time=454.799..456.795 rows=1824 loops=1)
-                                Buffers: shared hit=98276
-                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251947 width=306) (actual time=454.780..456.134 rows=1824 loops=1)
-                                      Buffers: shared hit=98138
-                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=454.669..455.210 rows=1824 loops=1)
-                                            Merge Cond: (i.feedback_id = f.id)
-                                            Buffers: shared hit=97726
-                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.009..228.478 rows=172844 loops=1)
-                                                  Buffers: shared hit=90340
-                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=216.450..216.598 rows=1894 loops=1)
-                                                  Sort Key: f.id
-                                                  Sort Method: quicksort  Memory: 18053kB
-                                                  Buffers: shared hit=7386
-                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=17.659..162.133 rows=254053 loops=1)
-                                                        Hash Cond: (tfl.feedback_id = f.id)
-                                                        Buffers: shared hit=7386
-                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.005..50.232 rows=990294 loops=1)
-                                                              Buffers: shared hit=6787
-                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=6.523..6.525 rows=26246 loops=1)
-                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
-                                                              Buffers: shared hit=599
-                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.008..3.636 rows=26246 loops=1)
-                                                                    Index Cond: (project_id = 1401)
-                                                                    Buffers: shared hit=599
-                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=209) (actual time=0.000..0.000 rows=1 loops=1824)
-                                            Cache Key: f.feedback_id
-                                            Cache Mode: logical
-                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
-                                            Buffers: shared hit=412
-                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=209) (actual time=0.002..0.002 rows=1 loops=103)
+                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
                                                   Index Cond: (id = f.feedback_id)
                                                   Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
                                                   Buffers: shared hit=412
@@ -3598,17 +2017,17 @@ Limit  (cost=30869.85..30934.30 rows=100 width=273) (actual time=455.104..469.49
                                       Buffers: shared hit=42
 Planning:
   Buffers: shared hit=75
-Planning Time: 1.685 ms
-Execution Time: 470.759 ms
+Planning Time: 1.547 ms
+Execution Time: 333.263 ms
 ```
 </details>
 
 ---
 
-### ✅ Round 27: Add Index on Tag Feedback Link Feedback ID
+### ✅ Round 14: Index on Tag Feedback Link Feedback ID
 
 **🧠 LLM Analysis:**
-> The query joins on tfl.feedback_id, which is a potential bottleneck due to lack of an index. Adding an index on feedback_id can speed up the join process.
+> The join between tag_feedback_link and processed_feedback on feedback_id can be optimized with an index on tag_feedback_link.feedback_id. This will facilitate faster lookups during the join operation.
 
 **Proposed Strategy:**
 <details><summary>Show SQL & Indexes</summary>
@@ -3666,42 +2085,1189 @@ CREATE INDEX idx_tag_feedback_link_feedback_id ON tag_feedback_link(feedback_id)
 ```
 </details>
 
-**Result:** <span style='color:orange'>Avg: 32.12ms (Improvement: -30.42%)</span>
+**Result:** <span style='color:orange'>Avg: 40.87ms (Improvement: -74.87%)</span>
 <details><summary>Execution Plan</summary>
 
 ```text
-Limit  (cost=3.47..79.41 rows=100 width=270) (actual time=0.486..12.388 rows=100 loops=1)
+Limit  (cost=3.46..79.26 rows=100 width=270) (actual time=0.624..14.153 rows=100 loops=1)
   Buffers: shared hit=1611
-  ->  Unique  (cost=3.47..191351.14 rows=251969 width=270) (actual time=0.486..12.378 rows=100 loops=1)
+  ->  Unique  (cost=3.46..190990.68 rows=251969 width=270) (actual time=0.623..14.134 rows=100 loops=1)
         Buffers: shared hit=1611
-        ->  GroupAggregate  (cost=3.47..190721.22 rows=251969 width=270) (actual time=0.485..12.345 rows=100 loops=1)
+        ->  GroupAggregate  (cost=3.46..190360.75 rows=251969 width=270) (actual time=0.623..14.095 rows=100 loops=1)
               Group Key: f.id, raw_f.content, raw_f.date
               Buffers: shared hit=1611
-              ->  Incremental Sort  (cost=3.47..181902.31 rows=251969 width=346) (actual time=0.467..7.524 rows=1802 loops=1)
+              ->  Incremental Sort  (cost=3.46..181541.84 rows=251969 width=346) (actual time=0.603..8.536 rows=1802 loops=1)
                     Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
                     Presorted Key: f.id
                     Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
                     Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
                     Buffers: shared hit=1611
-                    ->  Nested Loop  (cost=2.28..174193.48 rows=251969 width=346) (actual time=0.175..6.160 rows=1824 loops=1)
+                    ->  Nested Loop  (cost=2.28..173833.01 rows=251969 width=346) (actual time=0.245..6.979 rows=1824 loops=1)
                           Join Filter: (f.id = i.feedback_id)
                           Buffers: shared hit=1611
-                          ->  Nested Loop  (cost=1.85..114131.37 rows=113300 width=265) (actual time=0.038..1.538 rows=1116 loops=1)
+                          ->  Nested Loop  (cost=1.85..114129.22 rows=113300 width=265) (actual time=0.034..1.860 rows=1116 loops=1)
                                 Buffers: shared hit=1173
-                                ->  Nested Loop  (cost=1.56..111142.72 rows=113300 width=246) (actual time=0.033..1.181 rows=1116 loops=1)
+                                ->  Nested Loop  (cost=1.56..111140.58 rows=113300 width=246) (actual time=0.030..1.431 rows=1116 loops=1)
                                       Buffers: shared hit=1131
-                                      ->  Nested Loop  (cost=1.27..107625.23 rows=113300 width=222) (actual time=0.021..0.738 rows=1116 loops=1)
+                                      ->  Nested Loop  (cost=1.27..107625.23 rows=113300 width=222) (actual time=0.018..0.865 rows=1116 loops=1)
                                             Buffers: shared hit=993
-                                            ->  Nested Loop  (cost=0.84..56772.51 rows=26597 width=206) (actual time=0.016..0.280 rows=110 loops=1)
+                                            ->  Nested Loop  (cost=0.84..56772.51 rows=26597 width=206) (actual time=0.015..0.341 rows=110 loops=1)
                                                   Buffers: shared hit=553
-                                                  ->  Index Scan using idx_processed_feedback_project_id_id on processed_feedback f  (cost=0.42..5092.29 rows=26796 width=16) (actual time=0.010..0.083 rows=110 loops=1)
+                                                  ->  Index Scan using idx_processed_feedback_project_id_id on processed_feedback f  (cost=0.42..5092.29 rows=26796 width=16) (actual time=0.009..0.093 rows=110 loops=1)
+                                                        Index Cond: (project_id = 1401)
+                                                        Buffers: shared hit=113
+                                                  ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=110)
+                                                        Index Cond: (id = f.feedback_id)
+                                                        Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
+                                                        Buffers: shared hit=440
+                                            ->  Index Scan using idx_tag_feedback_link_feedback_id on tag_feedback_link tfl  (cost=0.42..1.81 rows=10 width=16) (actual time=0.002..0.003 rows=10 loops=110)
+                                                  Index Cond: (feedback_id = f.id)
+                                                  Buffers: shared hit=440
+                                      ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1116)
+                                            Cache Key: tfl.tag_id
+                                            Cache Mode: logical
+                                            Hits: 1070  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
+                                            Buffers: shared hit=138
+                                            ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.002..0.002 rows=1 loops=46)
+                                                  Index Cond: (id = tfl.tag_id)
+                                                  Buffers: shared hit=138
+                                ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1116)
+                                      Cache Key: t.filter_id
+                                      Cache Mode: logical
+                                      Hits: 1102  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
+                                      Buffers: shared hit=42
+                                      ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
+                                            Index Cond: (id = t.filter_id)
+                                            Buffers: shared hit=42
+                          ->  Memoize  (cost=0.43..0.56 rows=3 width=97) (actual time=0.000..0.001 rows=2 loops=1116)
+                                Cache Key: tfl.feedback_id
+                                Cache Mode: logical
+                                Hits: 1006  Misses: 110  Evictions: 0  Overflows: 0  Memory Usage: 19kB
+                                Buffers: shared hit=438
+                                ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..0.55 rows=3 width=97) (actual time=0.001..0.002 rows=2 loops=110)
+                                      Index Cond: (feedback_id = tfl.feedback_id)
+                                      Buffers: shared hit=438
+Planning:
+  Buffers: shared hit=98
+Planning Time: 2.008 ms
+Execution Time: 14.207 ms
+```
+</details>
+
+---
+
+### ✅ Round 15: Rewrite Subquery to Join
+
+**🧠 LLM Analysis:**
+> The query uses multiple joins which can be optimized by rewriting subqueries to joins where applicable. This approach can reduce the complexity and improve execution time by leveraging hash joins.
+
+**Proposed Strategy:**
+<details><summary>Show SQL & Indexes</summary>
+
+**SQL:**
+```sql
+SELECT
+  DISTINCT ON (f.id) f.id AS feedback_id,
+  raw_f.date AS raw_date,
+  raw_f.content AS raw_content,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      filter.id,
+      'name',
+      filter.name,
+      'tags',
+      jsonb_build_object('id', t.id, 'name', t.name)
+    )
+  ) AS filters,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      i.id,
+      'name',
+      i.long_description,
+      'type',
+      i.insight_type_id
+    )
+  ) AS insights
+FROM
+  processed_feedback f
+  JOIN feedback raw_f ON f.feedback_id = raw_f.id
+  JOIN insight i ON i.feedback_id = f.id
+  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
+  JOIN tag t ON t.id = tfl.tag_id
+  JOIN filter filter ON filter.id = t.filter_id
+WHERE
+  f.project_id = 1401
+  AND raw_f.date >= '2000-01-01' :: date
+  AND raw_f.date <= '2030-01-01' :: date
+GROUP BY
+  f.id,
+  raw_f.content,
+  raw_f.date
+ORDER BY
+  f.id
+LIMIT
+  100
+```
+</details>
+
+**Result:** <span style='color:orange'>Avg: 239.59ms (Improvement: -925.22%)</span>
+<details><summary>Execution Plan</summary>
+
+```text
+Limit  (cost=30869.85..30934.29 rows=100 width=270) (actual time=265.698..278.892 rows=100 loops=1)
+  Buffers: shared hit=98318
+  ->  Unique  (cost=30869.85..193236.46 rows=251969 width=270) (actual time=265.697..278.881 rows=100 loops=1)
+        Buffers: shared hit=98318
+        ->  GroupAggregate  (cost=30869.85..192606.53 rows=251969 width=270) (actual time=265.696..278.850 rows=100 loops=1)
+              Group Key: f.id, raw_f.content, raw_f.date
+              Buffers: shared hit=98318
+              ->  Incremental Sort  (cost=30869.85..183787.62 rows=251969 width=346) (actual time=265.667..274.054 rows=1802 loops=1)
+                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
+                    Presorted Key: f.id
+                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
+                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
+                    Buffers: shared hit=98318
+                    ->  Nested Loop  (cost=30868.86..176078.79 rows=251969 width=346) (actual time=265.314..271.182 rows=1824 loops=1)
+                          Buffers: shared hit=98318
+                          ->  Nested Loop  (cost=30868.58..169626.95 rows=251969 width=327) (actual time=265.278..267.144 rows=1824 loops=1)
+                                Buffers: shared hit=98276
+                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251969 width=303) (actual time=265.258..266.501 rows=1824 loops=1)
+                                      Buffers: shared hit=98138
+                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=265.167..265.660 rows=1824 loops=1)
+                                            Merge Cond: (i.feedback_id = f.id)
+                                            Buffers: shared hit=97726
+                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.008..57.818 rows=172844 loops=1)
+                                                  Buffers: shared hit=90340
+                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=198.738..198.860 rows=1894 loops=1)
+                                                  Sort Key: f.id
+                                                  Sort Method: quicksort  Memory: 18053kB
+                                                  Buffers: shared hit=7386
+                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=17.693..157.114 rows=254053 loops=1)
+                                                        Hash Cond: (tfl.feedback_id = f.id)
+                                                        Buffers: shared hit=7386
+                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.005..49.049 rows=990294 loops=1)
+                                                              Buffers: shared hit=6787
+                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=6.324..6.324 rows=26246 loops=1)
+                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
+                                                              Buffers: shared hit=599
+                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.008..3.456 rows=26246 loops=1)
+                                                                    Index Cond: (project_id = 1401)
+                                                                    Buffers: shared hit=599
+                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
+                                            Cache Key: f.feedback_id
+                                            Cache Mode: logical
+                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
+                                            Buffers: shared hit=412
+                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
+                                                  Index Cond: (id = f.feedback_id)
+                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
+                                                  Buffers: shared hit=412
+                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
+                                      Cache Key: tfl.tag_id
+                                      Cache Mode: logical
+                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
+                                      Buffers: shared hit=138
+                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
+                                            Index Cond: (id = tfl.tag_id)
+                                            Buffers: shared hit=138
+                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
+                                Cache Key: t.filter_id
+                                Cache Mode: logical
+                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
+                                Buffers: shared hit=42
+                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.002..0.002 rows=1 loops=14)
+                                      Index Cond: (id = t.filter_id)
+                                      Buffers: shared hit=42
+Planning:
+  Buffers: shared hit=80
+Planning Time: 1.620 ms
+Execution Time: 278.959 ms
+```
+</details>
+
+---
+
+### ✅ Round 16: Use EXISTS for Filter Efficiency
+
+**🧠 LLM Analysis:**
+> The query can benefit from using EXISTS for filtering conditions, especially when checking for the existence of related records. This can lead to early termination and reduce the number of rows processed.
+
+**Proposed Strategy:**
+<details><summary>Show SQL & Indexes</summary>
+
+**SQL:**
+```sql
+SELECT
+  DISTINCT ON (f.id) f.id AS feedback_id,
+  raw_f.date AS raw_date,
+  raw_f.content AS raw_content,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      filter.id,
+      'name',
+      filter.name,
+      'tags',
+      jsonb_build_object('id', t.id, 'name', t.name)
+    )
+  ) AS filters,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      i.id,
+      'name',
+      i.long_description,
+      'type',
+      i.insight_type_id
+    )
+  ) AS insights
+FROM
+  processed_feedback f
+  JOIN feedback raw_f ON f.feedback_id = raw_f.id
+  JOIN insight i ON i.feedback_id = f.id
+  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
+  JOIN tag t ON t.id = tfl.tag_id
+  JOIN filter filter ON filter.id = t.filter_id
+WHERE
+  f.project_id = 1401
+  AND EXISTS (
+    SELECT
+      1
+    FROM
+      feedback
+    WHERE
+      feedback.id = f.feedback_id
+      AND date >= '2000-01-01' :: date
+      AND date <= '2030-01-01' :: date
+  )
+GROUP BY
+  f.id,
+  raw_f.content,
+  raw_f.date
+ORDER BY
+  f.id
+LIMIT
+  100
+```
+</details>
+
+**Result:** <span style='color:orange'>Avg: 249.59ms (Improvement: -968.00%)</span>
+<details><summary>Execution Plan</summary>
+
+```text
+Limit  (cost=30870.46..30945.20 rows=100 width=270) (actual time=445.692..465.948 rows=100 loops=1)
+  Buffers: shared hit=98628
+  ->  Unique  (cost=30870.46..219196.26 rows=251967 width=270) (actual time=445.691..465.931 rows=100 loops=1)
+        Buffers: shared hit=98628
+        ->  GroupAggregate  (cost=30870.46..218566.34 rows=251967 width=270) (actual time=445.690..465.836 rows=100 loops=1)
+              Group Key: f.id, raw_f.content, raw_f.date
+              Buffers: shared hit=98628
+              ->  Incremental Sort  (cost=30870.46..209747.49 rows=251967 width=346) (actual time=445.664..458.830 rows=1802 loops=1)
+                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
+                    Presorted Key: f.id
+                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
+                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
+                    Buffers: shared hit=98628
+                    ->  Nested Loop  (cost=30869.30..202038.69 rows=251967 width=346) (actual time=445.401..454.806 rows=1824 loops=1)
+                          Buffers: shared hit=98628
+                          ->  Nested Loop  (cost=30869.01..195586.89 rows=251967 width=327) (actual time=445.375..449.051 rows=1824 loops=1)
+                                Buffers: shared hit=98586
+                                ->  Nested Loop  (cost=30868.71..188594.58 rows=251967 width=303) (actual time=445.357..448.221 rows=1824 loops=1)
+                                      Buffers: shared hit=98448
+                                      ->  Nested Loop  (cost=30868.28..131547.86 rows=251967 width=121) (actual time=445.286..447.214 rows=1824 loops=1)
+                                            Buffers: shared hit=98036
+                                            ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=445.199..445.941 rows=1824 loops=1)
+                                                  Merge Cond: (i.feedback_id = f.id)
+                                                  Buffers: shared hit=97726
+                                                  ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.010..145.877 rows=172844 loops=1)
+                                                        Buffers: shared hit=90340
+                                                  ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=266.619..266.784 rows=1894 loops=1)
+                                                        Sort Key: f.id
+                                                        Sort Method: quicksort  Memory: 18053kB
+                                                        Buffers: shared hit=7386
+                                                        ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=18.832..210.914 rows=254053 loops=1)
+                                                              Hash Cond: (tfl.feedback_id = f.id)
+                                                              Buffers: shared hit=7386
+                                                              ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.007..51.969 rows=990294 loops=1)
+                                                                    Buffers: shared hit=6787
+                                                              ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=7.176..7.177 rows=26246 loops=1)
+                                                                    Buckets: 32768  Batches: 1  Memory Usage: 1487kB
+                                                                    Buffers: shared hit=599
+                                                                    ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.026..3.828 rows=26246 loops=1)
+                                                                          Index Cond: (project_id = 1401)
+                                                                          Buffers: shared hit=599
+                                            ->  Memoize  (cost=0.43..0.76 rows=1 width=8) (actual time=0.000..0.000 rows=1 loops=1824)
+                                                  Cache Key: f.feedback_id
+                                                  Cache Mode: logical
+                                                  Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 12kB
+                                                  Buffers: shared hit=310
+                                                  ->  Index Only Scan using idx_f_id_date on feedback  (cost=0.42..0.75 rows=1 width=8) (actual time=0.003..0.003 rows=1 loops=103)
+                                                        Index Cond: ((id = f.feedback_id) AND (date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
+                                                        Heap Fetches: 0
+                                                        Buffers: shared hit=310
+                                      ->  Memoize  (cost=0.43..1.93 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
+                                            Cache Key: f.feedback_id
+                                            Cache Mode: logical
+                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
+                                            Buffers: shared hit=412
+                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.92 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
+                                                  Index Cond: (id = f.feedback_id)
+                                                  Buffers: shared hit=412
+                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
+                                      Cache Key: tfl.tag_id
+                                      Cache Mode: logical
+                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
+                                      Buffers: shared hit=138
+                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
+                                            Index Cond: (id = tfl.tag_id)
+                                            Buffers: shared hit=138
+                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
+                                Cache Key: t.filter_id
+                                Cache Mode: logical
+                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
+                                Buffers: shared hit=42
+                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
+                                      Index Cond: (id = t.filter_id)
+                                      Buffers: shared hit=42
+Planning:
+  Buffers: shared hit=103
+Planning Time: 4.105 ms
+Execution Time: 467.585 ms
+```
+</details>
+
+---
+
+### ❌ Round 17: Add Index on Feedback Date
+
+**🧠 LLM Analysis:**
+> The query filters on raw_f.date, but the existing index on feedback.date is unused. Adding a composite index on feedback_id and date could improve filtering efficiency.
+
+**Proposed Strategy:**
+<details><summary>Show SQL & Indexes</summary>
+
+**SQL:**
+```sql
+SELECT
+  DISTINCT ON (f.id) f.id AS feedback_id,
+  raw_f.date AS raw_date,
+  raw_f.content AS raw_content,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      filter.id,
+      'name',
+      filter.name,
+      'tags',
+      jsonb_build_object('id', t.id, 'name', t.name)
+    )
+  ) AS filters,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      i.id,
+      'name',
+      i.long_description,
+      'type',
+      i.insight_type_id
+    )
+  ) AS insights
+FROM
+  processed_feedback f
+  JOIN feedback raw_f ON f.feedback_id = raw_f.id
+  JOIN insight i ON i.feedback_id = f.id
+  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
+  JOIN tag t ON t.id = tfl.tag_id
+  JOIN filter filter ON filter.id = t.filter_id
+WHERE
+  f.project_id = 1401
+  AND raw_f.date >= '2000-01-01' :: date
+  AND raw_f.date <= '2030-01-01' :: date
+GROUP BY
+  f.id,
+  raw_f.content,
+  raw_f.date
+ORDER BY
+  f.id
+LIMIT
+  100
+```
+
+**Indexes:**
+```sql
+CREATE INDEX idx_feedback_id_date ON feedback(feedback_id, date);
+```
+</details>
+
+**Failed:** Runtime Error: Index Creation Failed: error returned from database: column "feedback_id" does not exist
+
+---
+
+### ❌ Round 18: Add Index on Insight Feedback ID
+
+**🧠 LLM Analysis:**
+> The join between insight and processed_feedback on feedback_id is a potential bottleneck. Adding an index on insight.feedback_id can improve join efficiency.
+
+**Proposed Strategy:**
+<details><summary>Show SQL & Indexes</summary>
+
+**SQL:**
+```sql
+SELECT
+  DISTINCT ON (f.id) f.id AS feedback_id,
+  raw_f.date AS raw_date,
+  raw_f.content AS raw_content,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      filter.id,
+      'name',
+      filter.name,
+      'tags',
+      jsonb_build_object('id', t.id, 'name', t.name)
+    )
+  ) AS filters,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      i.id,
+      'name',
+      i.long_description,
+      'type',
+      i.insight_type_id
+    )
+  ) AS insights
+FROM
+  processed_feedback f
+  JOIN feedback raw_f ON f.feedback_id = raw_f.id
+  JOIN insight i ON i.feedback_id = f.id
+  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
+  JOIN tag t ON t.id = tfl.tag_id
+  JOIN filter filter ON filter.id = t.filter_id
+WHERE
+  f.project_id = 1401
+  AND raw_f.date >= '2000-01-01' :: date
+  AND raw_f.date <= '2030-01-01' :: date
+GROUP BY
+  f.id,
+  raw_f.content,
+  raw_f.date
+ORDER BY
+  f.id
+LIMIT
+  100
+```
+
+**Indexes:**
+```sql
+CREATE INDEX idx_insight_feedback_id ON insight(feedback_id);
+```
+</details>
+
+**Failed:** Runtime Error: error returned from database: current transaction is aborted, commands ignored until end of transaction block
+
+---
+
+### ✅ Round 19: Add Index on Tag Feedback Link Feedback ID
+
+**🧠 LLM Analysis:**
+> The join between tag_feedback_link and processed_feedback on feedback_id is a potential bottleneck. Adding an index on tag_feedback_link.feedback_id can improve join efficiency.
+
+**Proposed Strategy:**
+<details><summary>Show SQL & Indexes</summary>
+
+**SQL:**
+```sql
+SELECT
+  DISTINCT ON (f.id) f.id AS feedback_id,
+  raw_f.date AS raw_date,
+  raw_f.content AS raw_content,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      filter.id,
+      'name',
+      filter.name,
+      'tags',
+      jsonb_build_object('id', t.id, 'name', t.name)
+    )
+  ) AS filters,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      i.id,
+      'name',
+      i.long_description,
+      'type',
+      i.insight_type_id
+    )
+  ) AS insights
+FROM
+  processed_feedback f
+  JOIN feedback raw_f ON f.feedback_id = raw_f.id
+  JOIN insight i ON i.feedback_id = f.id
+  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
+  JOIN tag t ON t.id = tfl.tag_id
+  JOIN filter filter ON filter.id = t.filter_id
+WHERE
+  f.project_id = 1401
+  AND raw_f.date >= '2000-01-01' :: date
+  AND raw_f.date <= '2030-01-01' :: date
+GROUP BY
+  f.id,
+  raw_f.content,
+  raw_f.date
+ORDER BY
+  f.id
+LIMIT
+  100
+```
+
+**Indexes:**
+```sql
+CREATE INDEX idx_tag_feedback_link_feedback_id ON tag_feedback_link(feedback_id);
+```
+</details>
+
+**Result:** <span style='color:green'>Avg: 22.29ms (Improvement: +4.64%)</span>
+<details><summary>Execution Plan</summary>
+
+```text
+Limit  (cost=3.47..79.77 rows=100 width=270) (actual time=0.441..12.480 rows=100 loops=1)
+  Buffers: shared hit=1611
+  ->  Unique  (cost=3.47..192257.46 rows=251969 width=270) (actual time=0.441..12.470 rows=100 loops=1)
+        Buffers: shared hit=1611
+        ->  GroupAggregate  (cost=3.47..191627.53 rows=251969 width=270) (actual time=0.440..12.436 rows=100 loops=1)
+              Group Key: f.id, raw_f.content, raw_f.date
+              Buffers: shared hit=1611
+              ->  Incremental Sort  (cost=3.47..182808.62 rows=251969 width=346) (actual time=0.422..7.489 rows=1802 loops=1)
+                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
+                    Presorted Key: f.id
+                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
+                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
+                    Buffers: shared hit=1611
+                    ->  Nested Loop  (cost=2.28..175099.79 rows=251969 width=346) (actual time=0.122..6.081 rows=1824 loops=1)
+                          Join Filter: (f.id = i.feedback_id)
+                          Buffers: shared hit=1611
+                          ->  Nested Loop  (cost=1.85..114145.44 rows=113300 width=265) (actual time=0.028..1.543 rows=1116 loops=1)
+                                Buffers: shared hit=1173
+                                ->  Nested Loop  (cost=1.56..111156.79 rows=113300 width=246) (actual time=0.024..1.166 rows=1116 loops=1)
+                                      Buffers: shared hit=1131
+                                      ->  Nested Loop  (cost=1.27..107625.23 rows=113300 width=222) (actual time=0.016..0.719 rows=1116 loops=1)
+                                            Buffers: shared hit=993
+                                            ->  Nested Loop  (cost=0.84..56772.51 rows=26597 width=206) (actual time=0.013..0.266 rows=110 loops=1)
+                                                  Buffers: shared hit=553
+                                                  ->  Index Scan using idx_processed_feedback_project_id_id on processed_feedback f  (cost=0.42..5092.29 rows=26796 width=16) (actual time=0.008..0.064 rows=110 loops=1)
                                                         Index Cond: (project_id = 1401)
                                                         Buffers: shared hit=113
                                                   ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.001..0.001 rows=1 loops=110)
                                                         Index Cond: (id = f.feedback_id)
                                                         Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
                                                         Buffers: shared hit=440
-                                            ->  Index Scan using idx_tag_feedback_link_feedback_id on tag_feedback_link tfl  (cost=0.42..1.81 rows=10 width=16) (actual time=0.001..0.003 rows=10 loops=110)
+                                            ->  Index Scan using idx_tag_feedback_link_feedback_id on tag_feedback_link tfl  (cost=0.42..1.81 rows=10 width=16) (actual time=0.002..0.003 rows=10 loops=110)
+                                                  Index Cond: (feedback_id = f.id)
+                                                  Buffers: shared hit=440
+                                      ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1116)
+                                            Cache Key: tfl.tag_id
+                                            Cache Mode: logical
+                                            Hits: 1070  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
+                                            Buffers: shared hit=138
+                                            ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
+                                                  Index Cond: (id = tfl.tag_id)
+                                                  Buffers: shared hit=138
+                                ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1116)
+                                      Cache Key: t.filter_id
+                                      Cache Mode: logical
+                                      Hits: 1102  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
+                                      Buffers: shared hit=42
+                                      ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
+                                            Index Cond: (id = t.filter_id)
+                                            Buffers: shared hit=42
+                          ->  Memoize  (cost=0.43..0.56 rows=3 width=97) (actual time=0.000..0.000 rows=2 loops=1116)
+                                Cache Key: tfl.feedback_id
+                                Cache Mode: logical
+                                Hits: 1006  Misses: 110  Evictions: 0  Overflows: 0  Memory Usage: 19kB
+                                Buffers: shared hit=438
+                                ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..0.55 rows=3 width=97) (actual time=0.001..0.002 rows=2 loops=110)
+                                      Index Cond: (feedback_id = tfl.feedback_id)
+                                      Buffers: shared hit=438
+Planning:
+  Buffers: shared hit=98
+Planning Time: 1.791 ms
+Execution Time: 12.525 ms
+```
+</details>
+
+---
+
+### ✅ Round 20: Rewrite Join Order
+
+**🧠 LLM Analysis:**
+> Changing the join order to start with the most selective condition (project_id) could reduce the number of rows processed early in the query execution.
+
+**Proposed Strategy:**
+<details><summary>Show SQL & Indexes</summary>
+
+**SQL:**
+```sql
+SELECT
+  DISTINCT ON (f.id) f.id AS feedback_id,
+  raw_f.date AS raw_date,
+  raw_f.content AS raw_content,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      filter.id,
+      'name',
+      filter.name,
+      'tags',
+      jsonb_build_object('id', t.id, 'name', t.name)
+    )
+  ) AS filters,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      i.id,
+      'name',
+      i.long_description,
+      'type',
+      i.insight_type_id
+    )
+  ) AS insights
+FROM
+  insight i
+  JOIN processed_feedback f ON i.feedback_id = f.id
+  JOIN feedback raw_f ON f.feedback_id = raw_f.id
+  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
+  JOIN tag t ON t.id = tfl.tag_id
+  JOIN filter filter ON filter.id = t.filter_id
+WHERE
+  f.project_id = 1401
+  AND raw_f.date >= '2000-01-01' :: date
+  AND raw_f.date <= '2030-01-01' :: date
+GROUP BY
+  f.id,
+  raw_f.content,
+  raw_f.date
+ORDER BY
+  f.id
+LIMIT
+  100
+```
+</details>
+
+**Result:** <span style='color:orange'>Avg: 265.52ms (Improvement: -1091.46%)</span>
+<details><summary>Execution Plan</summary>
+
+```text
+Limit  (cost=30869.85..30934.29 rows=100 width=270) (actual time=427.001..440.047 rows=100 loops=1)
+  Buffers: shared hit=98318
+  ->  Unique  (cost=30869.85..193235.97 rows=251964 width=270) (actual time=427.001..440.037 rows=100 loops=1)
+        Buffers: shared hit=98318
+        ->  GroupAggregate  (cost=30869.85..192606.06 rows=251964 width=270) (actual time=427.000..440.006 rows=100 loops=1)
+              Group Key: f.id, raw_f.content, raw_f.date
+              Buffers: shared hit=98318
+              ->  Incremental Sort  (cost=30869.85..183787.32 rows=251964 width=346) (actual time=426.972..435.361 rows=1802 loops=1)
+                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
+                    Presorted Key: f.id
+                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
+                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
+                    Buffers: shared hit=98318
+                    ->  Nested Loop  (cost=30868.86..176078.54 rows=251964 width=346) (actual time=426.730..432.515 rows=1824 loops=1)
+                          Buffers: shared hit=98318
+                          ->  Nested Loop  (cost=30868.58..169626.82 rows=251964 width=327) (actual time=426.699..428.525 rows=1824 loops=1)
+                                Buffers: shared hit=98276
+                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251964 width=303) (actual time=426.681..427.895 rows=1824 loops=1)
+                                      Buffers: shared hit=98138
+                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=426.592..427.073 rows=1824 loops=1)
+                                            Merge Cond: (i.feedback_id = f.id)
+                                            Buffers: shared hit=97726
+                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.008..56.246 rows=172844 loops=1)
+                                                  Buffers: shared hit=90340
+                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=361.911..362.037 rows=1894 loops=1)
+                                                  Sort Key: f.id
+                                                  Sort Method: quicksort  Memory: 18053kB
+                                                  Buffers: shared hit=7386
+                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=17.779..250.806 rows=254053 loops=1)
+                                                        Hash Cond: (tfl.feedback_id = f.id)
+                                                        Buffers: shared hit=7386
+                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.005..91.782 rows=990294 loops=1)
+                                                              Buffers: shared hit=6787
+                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=6.596..6.597 rows=26246 loops=1)
+                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
+                                                              Buffers: shared hit=599
+                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.010..3.702 rows=26246 loops=1)
+                                                                    Index Cond: (project_id = 1401)
+                                                                    Buffers: shared hit=599
+                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
+                                            Cache Key: f.feedback_id
+                                            Cache Mode: logical
+                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
+                                            Buffers: shared hit=412
+                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
+                                                  Index Cond: (id = f.feedback_id)
+                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
+                                                  Buffers: shared hit=412
+                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
+                                      Cache Key: tfl.tag_id
+                                      Cache Mode: logical
+                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
+                                      Buffers: shared hit=138
+                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
+                                            Index Cond: (id = tfl.tag_id)
+                                            Buffers: shared hit=138
+                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
+                                Cache Key: t.filter_id
+                                Cache Mode: logical
+                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
+                                Buffers: shared hit=42
+                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
+                                      Index Cond: (id = t.filter_id)
+                                      Buffers: shared hit=42
+Planning:
+  Buffers: shared hit=80
+Planning Time: 1.606 ms
+Execution Time: 441.035 ms
+```
+</details>
+
+---
+
+### ❌ Round 21: Add Index on Feedback ID
+
+**🧠 LLM Analysis:**
+> The JOIN between processed_feedback and feedback on feedback_id is a potential bottleneck due to lack of an index on feedback_id in the feedback table. Adding an index will allow for faster lookup and reduce the time spent on this join.
+
+**Proposed Strategy:**
+<details><summary>Show SQL & Indexes</summary>
+
+**SQL:**
+```sql
+SELECT
+  DISTINCT ON (f.id) f.id AS feedback_id,
+  raw_f.date AS raw_date,
+  raw_f.content AS raw_content,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      filter.id,
+      'name',
+      filter.name,
+      'tags',
+      jsonb_build_object('id', t.id, 'name', t.name)
+    )
+  ) AS filters,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      i.id,
+      'name',
+      i.long_description,
+      'type',
+      i.insight_type_id
+    )
+  ) AS insights
+FROM
+  processed_feedback f
+  JOIN feedback raw_f ON f.feedback_id = raw_f.id
+  JOIN insight i ON i.feedback_id = f.id
+  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
+  JOIN tag t ON t.id = tfl.tag_id
+  JOIN filter filter ON filter.id = t.filter_id
+WHERE
+  f.project_id = 1401
+  AND raw_f.date >= '2000-01-01' :: date
+  AND raw_f.date <= '2030-01-01' :: date
+GROUP BY
+  f.id,
+  raw_f.content,
+  raw_f.date
+ORDER BY
+  f.id
+LIMIT
+  100
+```
+
+**Indexes:**
+```sql
+CREATE INDEX idx_feedback_feedback_id ON feedback(feedback_id);
+```
+</details>
+
+**Failed:** Runtime Error: Index Creation Failed: error returned from database: column "feedback_id" does not exist
+
+---
+
+### ✅ Round 22: Add Composite Index on Project ID and Feedback ID
+
+**🧠 LLM Analysis:**
+> The query filters processed_feedback by project_id and joins on feedback_id. A composite index on these columns can improve the efficiency of filtering and joining operations.
+
+**Proposed Strategy:**
+<details><summary>Show SQL & Indexes</summary>
+
+**SQL:**
+```sql
+SELECT
+  DISTINCT ON (f.id) f.id AS feedback_id,
+  raw_f.date AS raw_date,
+  raw_f.content AS raw_content,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      filter.id,
+      'name',
+      filter.name,
+      'tags',
+      jsonb_build_object('id', t.id, 'name', t.name)
+    )
+  ) AS filters,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      i.id,
+      'name',
+      i.long_description,
+      'type',
+      i.insight_type_id
+    )
+  ) AS insights
+FROM
+  processed_feedback f
+  JOIN feedback raw_f ON f.feedback_id = raw_f.id
+  JOIN insight i ON i.feedback_id = f.id
+  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
+  JOIN tag t ON t.id = tfl.tag_id
+  JOIN filter filter ON filter.id = t.filter_id
+WHERE
+  f.project_id = 1401
+  AND raw_f.date >= '2000-01-01' :: date
+  AND raw_f.date <= '2030-01-01' :: date
+GROUP BY
+  f.id,
+  raw_f.content,
+  raw_f.date
+ORDER BY
+  f.id
+LIMIT
+  100
+```
+
+**Indexes:**
+```sql
+CREATE INDEX idx_processed_feedback_project_feedback ON processed_feedback(project_id, feedback_id);
+```
+</details>
+
+**Result:** <span style='color:orange'>Avg: 262.19ms (Improvement: -1076.51%)</span>
+<details><summary>Execution Plan</summary>
+
+```text
+Limit  (cost=30715.38..30780.56 rows=100 width=270) (actual time=267.491..281.945 rows=100 loops=1)
+  Buffers: shared hit=98318
+  ->  Unique  (cost=30715.38..192674.14 rows=248471 width=270) (actual time=267.490..281.933 rows=100 loops=1)
+        Buffers: shared hit=98318
+        ->  GroupAggregate  (cost=30715.38..192052.96 rows=248471 width=270) (actual time=267.490..281.897 rows=100 loops=1)
+              Group Key: f.id, raw_f.content, raw_f.date
+              Buffers: shared hit=98318
+              ->  Incremental Sort  (cost=30715.38..183356.48 rows=248471 width=346) (actual time=267.453..276.844 rows=1802 loops=1)
+                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
+                    Presorted Key: f.id
+                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
+                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
+                    Buffers: shared hit=98318
+                    ->  Nested Loop  (cost=30714.39..175682.63 rows=248471 width=346) (actual time=267.192..273.660 rows=1824 loops=1)
+                          Buffers: shared hit=98318
+                          ->  Nested Loop  (cost=30714.11..169318.15 rows=248471 width=327) (actual time=267.157..269.244 rows=1824 loops=1)
+                                Buffers: shared hit=98276
+                                ->  Nested Loop  (cost=30713.81..162413.23 rows=248471 width=303) (actual time=267.136..268.569 rows=1824 loops=1)
+                                      Buffers: shared hit=98138
+                                      ->  Merge Join  (cost=30713.38..105512.16 rows=250329 width=113) (actual time=267.047..267.613 rows=1824 loops=1)
+                                            Merge Cond: (i.feedback_id = f.id)
+                                            Buffers: shared hit=97726
+                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.009..55.262 rows=172844 loops=1)
+                                                  Buffers: shared hit=90340
+                                            ->  Sort  (cost=30712.30..30993.71 rows=112564 width=32) (actual time=203.432..203.563 rows=1894 loops=1)
+                                                  Sort Key: f.id
+                                                  Sort Method: quicksort  Memory: 18053kB
+                                                  Buffers: shared hit=7386
+                                                  ->  Hash Join  (cost=1978.46..21267.97 rows=112564 width=32) (actual time=17.755..162.356 rows=254053 loops=1)
+                                                        Hash Cond: (tfl.feedback_id = f.id)
+                                                        Buffers: shared hit=7386
+                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.006..49.951 rows=990294 loops=1)
+                                                              Buffers: shared hit=6787
+                                                        ->  Hash  (cost=1648.16..1648.16 rows=26424 width=16) (actual time=6.328..6.329 rows=26246 loops=1)
+                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
+                                                              Buffers: shared hit=599
+                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1648.16 rows=26424 width=16) (actual time=0.007..3.492 rows=26246 loops=1)
+                                                                    Index Cond: (project_id = 1401)
+                                                                    Buffers: shared hit=599
+                                      ->  Memoize  (cost=0.43..1.96 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
+                                            Cache Key: f.feedback_id
+                                            Cache Mode: logical
+                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
+                                            Buffers: shared hit=412
+                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.95 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
+                                                  Index Cond: (id = f.feedback_id)
+                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
+                                                  Buffers: shared hit=412
+                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
+                                      Cache Key: tfl.tag_id
+                                      Cache Mode: logical
+                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
+                                      Buffers: shared hit=138
+                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
+                                            Index Cond: (id = tfl.tag_id)
+                                            Buffers: shared hit=138
+                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
+                                Cache Key: t.filter_id
+                                Cache Mode: logical
+                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
+                                Buffers: shared hit=42
+                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
+                                      Index Cond: (id = t.filter_id)
+                                      Buffers: shared hit=42
+Planning:
+  Buffers: shared hit=80
+Planning Time: 1.778 ms
+Execution Time: 282.955 ms
+```
+</details>
+
+---
+
+### ✅ Round 23: Rewrite Subquery to Join
+
+**🧠 LLM Analysis:**
+> The aggregation of filters and insights could be optimized by ensuring that the joins are efficiently handled. Rewriting the query to use JOINs instead of subqueries can improve performance by reducing nested operations.
+
+**Proposed Strategy:**
+<details><summary>Show SQL & Indexes</summary>
+
+**SQL:**
+```sql
+SELECT
+  DISTINCT ON (f.id) f.id AS feedback_id,
+  raw_f.date AS raw_date,
+  raw_f.content AS raw_content,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      filter.id,
+      'name',
+      filter.name,
+      'tags',
+      jsonb_build_object('id', t.id, 'name', t.name)
+    )
+  ) AS filters,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      i.id,
+      'name',
+      i.long_description,
+      'type',
+      i.insight_type_id
+    )
+  ) AS insights
+FROM
+  processed_feedback f
+  JOIN feedback raw_f ON f.feedback_id = raw_f.id
+  JOIN insight i ON i.feedback_id = f.id
+  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
+  JOIN tag t ON t.id = tfl.tag_id
+  JOIN filter filter ON filter.id = t.filter_id
+WHERE
+  f.project_id = 1401
+  AND raw_f.date >= '2000-01-01' :: date
+  AND raw_f.date <= '2030-01-01' :: date
+GROUP BY
+  f.id,
+  raw_f.content,
+  raw_f.date
+ORDER BY
+  f.id
+LIMIT
+  100
+```
+</details>
+
+**Result:** <span style='color:orange'>Avg: 252.60ms (Improvement: -1033.49%)</span>
+<details><summary>Execution Plan</summary>
+
+```text
+Limit  (cost=30869.85..30934.29 rows=100 width=270) (actual time=269.168..283.608 rows=100 loops=1)
+  Buffers: shared hit=98318
+  ->  Unique  (cost=30869.85..193236.46 rows=251969 width=270) (actual time=269.166..283.594 rows=100 loops=1)
+        Buffers: shared hit=98318
+        ->  GroupAggregate  (cost=30869.85..192606.53 rows=251969 width=270) (actual time=269.165..283.555 rows=100 loops=1)
+              Group Key: f.id, raw_f.content, raw_f.date
+              Buffers: shared hit=98318
+              ->  Incremental Sort  (cost=30869.85..183787.62 rows=251969 width=346) (actual time=269.136..278.276 rows=1802 loops=1)
+                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
+                    Presorted Key: f.id
+                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
+                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
+                    Buffers: shared hit=98318
+                    ->  Nested Loop  (cost=30868.86..176078.79 rows=251969 width=346) (actual time=268.871..275.152 rows=1824 loops=1)
+                          Buffers: shared hit=98318
+                          ->  Nested Loop  (cost=30868.58..169626.95 rows=251969 width=327) (actual time=268.839..270.876 rows=1824 loops=1)
+                                Buffers: shared hit=98276
+                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251969 width=303) (actual time=268.819..270.190 rows=1824 loops=1)
+                                      Buffers: shared hit=98138
+                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=268.726..269.261 rows=1824 loops=1)
+                                            Merge Cond: (i.feedback_id = f.id)
+                                            Buffers: shared hit=97726
+                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.009..57.633 rows=172844 loops=1)
+                                                  Buffers: shared hit=90340
+                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=202.561..202.690 rows=1894 loops=1)
+                                                  Sort Key: f.id
+                                                  Sort Method: quicksort  Memory: 18053kB
+                                                  Buffers: shared hit=7386
+                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=18.009..161.076 rows=254053 loops=1)
+                                                        Hash Cond: (tfl.feedback_id = f.id)
+                                                        Buffers: shared hit=7386
+                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.006..50.078 rows=990294 loops=1)
+                                                              Buffers: shared hit=6787
+                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=6.281..6.281 rows=26246 loops=1)
+                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
+                                                              Buffers: shared hit=599
+                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.007..3.418 rows=26246 loops=1)
+                                                                    Index Cond: (project_id = 1401)
+                                                                    Buffers: shared hit=599
+                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
+                                            Cache Key: f.feedback_id
+                                            Cache Mode: logical
+                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
+                                            Buffers: shared hit=412
+                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
+                                                  Index Cond: (id = f.feedback_id)
+                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
+                                                  Buffers: shared hit=412
+                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
+                                      Cache Key: tfl.tag_id
+                                      Cache Mode: logical
+                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
+                                      Buffers: shared hit=138
+                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
+                                            Index Cond: (id = tfl.tag_id)
+                                            Buffers: shared hit=138
+                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
+                                Cache Key: t.filter_id
+                                Cache Mode: logical
+                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
+                                Buffers: shared hit=42
+                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
+                                      Index Cond: (id = t.filter_id)
+                                      Buffers: shared hit=42
+Planning:
+  Buffers: shared hit=80
+Planning Time: 1.748 ms
+Execution Time: 283.695 ms
+```
+</details>
+
+---
+
+### ✅ Round 24: Add Index on Tag Feedback Link Feedback ID
+
+**🧠 LLM Analysis:**
+> The JOIN between processed_feedback and tag_feedback_link on feedback_id could be optimized by adding an index on feedback_id in the tag_feedback_link table. This will reduce the time spent on this join.
+
+**Proposed Strategy:**
+<details><summary>Show SQL & Indexes</summary>
+
+**SQL:**
+```sql
+SELECT
+  DISTINCT ON (f.id) f.id AS feedback_id,
+  raw_f.date AS raw_date,
+  raw_f.content AS raw_content,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      filter.id,
+      'name',
+      filter.name,
+      'tags',
+      jsonb_build_object('id', t.id, 'name', t.name)
+    )
+  ) AS filters,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      i.id,
+      'name',
+      i.long_description,
+      'type',
+      i.insight_type_id
+    )
+  ) AS insights
+FROM
+  processed_feedback f
+  JOIN feedback raw_f ON f.feedback_id = raw_f.id
+  JOIN insight i ON i.feedback_id = f.id
+  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
+  JOIN tag t ON t.id = tfl.tag_id
+  JOIN filter filter ON filter.id = t.filter_id
+WHERE
+  f.project_id = 1401
+  AND raw_f.date >= '2000-01-01' :: date
+  AND raw_f.date <= '2030-01-01' :: date
+GROUP BY
+  f.id,
+  raw_f.content,
+  raw_f.date
+ORDER BY
+  f.id
+LIMIT
+  100
+```
+
+**Indexes:**
+```sql
+CREATE INDEX idx_tag_feedback_link_feedback_id ON tag_feedback_link(feedback_id);
+```
+</details>
+
+**Result:** <span style='color:orange'>Avg: 51.33ms (Improvement: -130.34%)</span>
+<details><summary>Execution Plan</summary>
+
+```text
+Limit  (cost=3.47..79.80 rows=100 width=270) (actual time=0.600..13.439 rows=100 loops=1)
+  Buffers: shared hit=1611
+  ->  Unique  (cost=3.47..192309.86 rows=251969 width=270) (actual time=0.600..13.426 rows=100 loops=1)
+        Buffers: shared hit=1611
+        ->  GroupAggregate  (cost=3.47..191679.94 rows=251969 width=270) (actual time=0.599..13.388 rows=100 loops=1)
+              Group Key: f.id, raw_f.content, raw_f.date
+              Buffers: shared hit=1611
+              ->  Incremental Sort  (cost=3.47..182861.03 rows=251969 width=346) (actual time=0.580..7.964 rows=1802 loops=1)
+                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
+                    Presorted Key: f.id
+                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
+                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
+                    Buffers: shared hit=1611
+                    ->  Nested Loop  (cost=2.28..175152.20 rows=251969 width=346) (actual time=0.245..6.488 rows=1824 loops=1)
+                          Join Filter: (f.id = i.feedback_id)
+                          Buffers: shared hit=1611
+                          ->  Nested Loop  (cost=1.85..114138.40 rows=113300 width=265) (actual time=0.039..1.675 rows=1116 loops=1)
+                                Buffers: shared hit=1173
+                                ->  Nested Loop  (cost=1.56..111149.76 rows=113300 width=246) (actual time=0.033..1.303 rows=1116 loops=1)
+                                      Buffers: shared hit=1131
+                                      ->  Nested Loop  (cost=1.27..107625.23 rows=113300 width=222) (actual time=0.021..0.824 rows=1116 loops=1)
+                                            Buffers: shared hit=993
+                                            ->  Nested Loop  (cost=0.84..56772.51 rows=26597 width=206) (actual time=0.017..0.329 rows=110 loops=1)
+                                                  Buffers: shared hit=553
+                                                  ->  Index Scan using idx_processed_feedback_project_id_id on processed_feedback f  (cost=0.42..5092.29 rows=26796 width=16) (actual time=0.010..0.098 rows=110 loops=1)
+                                                        Index Cond: (project_id = 1401)
+                                                        Buffers: shared hit=113
+                                                  ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=110)
+                                                        Index Cond: (id = f.feedback_id)
+                                                        Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
+                                                        Buffers: shared hit=440
+                                            ->  Index Scan using idx_tag_feedback_link_feedback_id on tag_feedback_link tfl  (cost=0.42..1.81 rows=10 width=16) (actual time=0.002..0.003 rows=10 loops=110)
                                                   Index Cond: (feedback_id = f.id)
                                                   Buffers: shared hit=440
                                       ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1116)
@@ -3730,17 +3296,17 @@ Limit  (cost=3.47..79.41 rows=100 width=270) (actual time=0.486..12.388 rows=100
                                       Buffers: shared hit=438
 Planning:
   Buffers: shared hit=98
-Planning Time: 1.810 ms
-Execution Time: 12.438 ms
+Planning Time: 1.903 ms
+Execution Time: 13.491 ms
 ```
 </details>
 
 ---
 
-### ❌ Round 28: Rewrite Join with EXISTS
+### ✅ Round 25: Add Index on Feedback Date
 
 **🧠 LLM Analysis:**
-> The query performs multiple joins which can be optimized by using EXISTS for filtering. This can reduce the number of rows processed in joins.
+> The query filters on raw_f.date, which is not efficiently indexed. Adding an index on feedback.date will improve the filtering performance, especially given the wide date range.
 
 **Proposed Strategy:**
 <details><summary>Show SQL & Indexes</summary>
@@ -3775,55 +3341,303 @@ FROM
   processed_feedback f
   JOIN feedback raw_f ON f.feedback_id = raw_f.id
   JOIN insight i ON i.feedback_id = f.id
+  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
+  JOIN tag t ON t.id = tfl.tag_id
+  JOIN filter filter ON filter.id = t.filter_id
 WHERE
-  EXISTS (
+  f.project_id = 1401
+  AND raw_f.date >= '2000-01-01' :: date
+  AND raw_f.date <= '2030-01-01' :: date
+GROUP BY
+  f.id,
+  raw_f.content,
+  raw_f.date
+ORDER BY
+  f.id
+LIMIT
+  100
+```
+
+**Indexes:**
+```sql
+CREATE INDEX idx_feedback_date ON feedback(date);
+```
+</details>
+
+**Result:** <span style='color:orange'>Avg: 247.66ms (Improvement: -1011.33%)</span>
+<details><summary>Execution Plan</summary>
+
+```text
+Limit  (cost=30869.85..30934.31 rows=100 width=273) (actual time=434.428..449.208 rows=100 loops=1)
+  Buffers: shared hit=98318
+  ->  Unique  (cost=30869.85..193229.73 rows=251900 width=273) (actual time=434.428..449.197 rows=100 loops=1)
+        Buffers: shared hit=98318
+        ->  GroupAggregate  (cost=30869.85..192599.98 rows=251900 width=273) (actual time=434.427..449.161 rows=100 loops=1)
+              Group Key: f.id, raw_f.content, raw_f.date
+              Buffers: shared hit=98318
+              ->  Incremental Sort  (cost=30869.85..183783.48 rows=251900 width=349) (actual time=434.389..443.766 rows=1802 loops=1)
+                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
+                    Presorted Key: f.id
+                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
+                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
+                    Buffers: shared hit=98318
+                    ->  Nested Loop  (cost=30868.86..176075.34 rows=251900 width=349) (actual time=434.055..440.640 rows=1824 loops=1)
+                          Buffers: shared hit=98318
+                          ->  Nested Loop  (cost=30868.58..169625.22 rows=251900 width=330) (actual time=434.022..436.147 rows=1824 loops=1)
+                                Buffers: shared hit=98276
+                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251900 width=306) (actual time=434.003..435.423 rows=1824 loops=1)
+                                      Buffers: shared hit=98138
+                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=433.914..434.492 rows=1824 loops=1)
+                                            Merge Cond: (i.feedback_id = f.id)
+                                            Buffers: shared hit=97726
+                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.011..194.779 rows=172844 loops=1)
+                                                  Buffers: shared hit=90340
+                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=230.840..230.985 rows=1894 loops=1)
+                                                  Sort Key: f.id
+                                                  Sort Method: quicksort  Memory: 18053kB
+                                                  Buffers: shared hit=7386
+                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=17.734..182.915 rows=254053 loops=1)
+                                                        Hash Cond: (tfl.feedback_id = f.id)
+                                                        Buffers: shared hit=7386
+                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.005..56.752 rows=990294 loops=1)
+                                                              Buffers: shared hit=6787
+                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=6.387..6.388 rows=26246 loops=1)
+                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
+                                                              Buffers: shared hit=599
+                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.007..3.511 rows=26246 loops=1)
+                                                                    Index Cond: (project_id = 1401)
+                                                                    Buffers: shared hit=599
+                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=209) (actual time=0.000..0.000 rows=1 loops=1824)
+                                            Cache Key: f.feedback_id
+                                            Cache Mode: logical
+                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
+                                            Buffers: shared hit=412
+                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=209) (actual time=0.002..0.002 rows=1 loops=103)
+                                                  Index Cond: (id = f.feedback_id)
+                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
+                                                  Buffers: shared hit=412
+                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
+                                      Cache Key: tfl.tag_id
+                                      Cache Mode: logical
+                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
+                                      Buffers: shared hit=138
+                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.002..0.002 rows=1 loops=46)
+                                            Index Cond: (id = tfl.tag_id)
+                                            Buffers: shared hit=138
+                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
+                                Cache Key: t.filter_id
+                                Cache Mode: logical
+                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
+                                Buffers: shared hit=42
+                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.002..0.002 rows=1 loops=14)
+                                      Index Cond: (id = t.filter_id)
+                                      Buffers: shared hit=42
+Planning:
+  Buffers: shared hit=75
+Planning Time: 1.698 ms
+Execution Time: 449.289 ms
+```
+</details>
+
+---
+
+### ✅ Round 26: Add Composite Index on Insight Feedback ID and Project ID
+
+**🧠 LLM Analysis:**
+> The query joins insight on i.feedback_id = f.id and filters on f.project_id. A composite index on insight(feedback_id, project_id) will speed up the join and filtering process.
+
+**Proposed Strategy:**
+<details><summary>Show SQL & Indexes</summary>
+
+**SQL:**
+```sql
+SELECT
+  DISTINCT ON (f.id) f.id AS feedback_id,
+  raw_f.date AS raw_date,
+  raw_f.content AS raw_content,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      filter.id,
+      'name',
+      filter.name,
+      'tags',
+      jsonb_build_object('id', t.id, 'name', t.name)
+    )
+  ) AS filters,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      i.id,
+      'name',
+      i.long_description,
+      'type',
+      i.insight_type_id
+    )
+  ) AS insights
+FROM
+  processed_feedback f
+  JOIN feedback raw_f ON f.feedback_id = raw_f.id
+  JOIN insight i ON i.feedback_id = f.id
+  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
+  JOIN tag t ON t.id = tfl.tag_id
+  JOIN filter filter ON filter.id = t.filter_id
+WHERE
+  f.project_id = 1401
+  AND raw_f.date >= '2000-01-01' :: date
+  AND raw_f.date <= '2030-01-01' :: date
+GROUP BY
+  f.id,
+  raw_f.content,
+  raw_f.date
+ORDER BY
+  f.id
+LIMIT
+  100
+```
+
+**Indexes:**
+```sql
+CREATE INDEX idx_insight_feedback_project ON insight(feedback_id, project_id);
+```
+</details>
+
+**Result:** <span style='color:orange'>Avg: 239.14ms (Improvement: -973.08%)</span>
+<details><summary>Execution Plan</summary>
+
+```text
+Limit  (cost=30869.85..30934.40 rows=100 width=270) (actual time=259.547..273.631 rows=100 loops=1)
+  Buffers: shared hit=98318
+  ->  Unique  (cost=30869.85..193501.25 rows=251969 width=270) (actual time=259.546..273.618 rows=100 loops=1)
+        Buffers: shared hit=98318
+        ->  GroupAggregate  (cost=30869.85..192871.33 rows=251969 width=270) (actual time=259.545..273.583 rows=100 loops=1)
+              Group Key: f.id, raw_f.content, raw_f.date
+              Buffers: shared hit=98318
+              ->  Incremental Sort  (cost=30869.85..184052.42 rows=251969 width=346) (actual time=259.511..268.521 rows=1802 loops=1)
+                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
+                    Presorted Key: f.id
+                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
+                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
+                    Buffers: shared hit=98318
+                    ->  Nested Loop  (cost=30868.86..176378.49 rows=251969 width=346) (actual time=259.254..265.443 rows=1824 loops=1)
+                          Buffers: shared hit=98318
+                          ->  Nested Loop  (cost=30868.57..169926.64 rows=251969 width=327) (actual time=259.223..261.244 rows=1824 loops=1)
+                                Buffers: shared hit=98276
+                                ->  Nested Loop  (cost=30868.27..162934.28 rows=251969 width=303) (actual time=259.204..260.539 rows=1824 loops=1)
+                                      Buffers: shared hit=98138
+                                      ->  Merge Join  (cost=30867.84..105708.53 rows=253852 width=113) (actual time=259.114..259.635 rows=1824 loops=1)
+                                            Merge Cond: (i.feedback_id = f.id)
+                                            Buffers: shared hit=97726
+                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81629.88 rows=516983 width=97) (actual time=0.010..56.640 rows=172844 loops=1)
+                                                  Buffers: shared hit=90340
+                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=194.150..194.281 rows=1894 loops=1)
+                                                  Sort Key: f.id
+                                                  Sort Method: quicksort  Memory: 18053kB
+                                                  Buffers: shared hit=7386
+                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=18.034..159.348 rows=254053 loops=1)
+                                                        Hash Cond: (tfl.feedback_id = f.id)
+                                                        Buffers: shared hit=7386
+                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.005..48.991 rows=990294 loops=1)
+                                                              Buffers: shared hit=6787
+                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=6.350..6.350 rows=26246 loops=1)
+                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
+                                                              Buffers: shared hit=599
+                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.008..3.512 rows=26246 loops=1)
+                                                                    Index Cond: (project_id = 1401)
+                                                                    Buffers: shared hit=599
+                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=206) (actual time=0.000..0.000 rows=1 loops=1824)
+                                            Cache Key: f.feedback_id
+                                            Cache Mode: logical
+                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
+                                            Buffers: shared hit=412
+                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=206) (actual time=0.002..0.002 rows=1 loops=103)
+                                                  Index Cond: (id = f.feedback_id)
+                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
+                                                  Buffers: shared hit=412
+                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
+                                      Cache Key: tfl.tag_id
+                                      Cache Mode: logical
+                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
+                                      Buffers: shared hit=138
+                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.001..0.001 rows=1 loops=46)
+                                            Index Cond: (id = tfl.tag_id)
+                                            Buffers: shared hit=138
+                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
+                                Cache Key: t.filter_id
+                                Cache Mode: logical
+                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
+                                Buffers: shared hit=42
+                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.001..0.001 rows=1 loops=14)
+                                      Index Cond: (id = t.filter_id)
+                                      Buffers: shared hit=42
+Planning:
+  Buffers: shared hit=80
+Planning Time: 1.638 ms
+Execution Time: 273.705 ms
+```
+</details>
+
+---
+
+### ❌ Round 27: Rewrite Join with EXISTS
+
+**🧠 LLM Analysis:**
+> The query uses multiple joins which can be optimized by using EXISTS for checking the existence of related records, potentially reducing the overhead of aggregating large datasets.
+
+**Proposed Strategy:**
+<details><summary>Show SQL & Indexes</summary>
+
+**SQL:**
+```sql
+SELECT
+  DISTINCT ON (f.id) f.id AS feedback_id,
+  raw_f.date AS raw_date,
+  raw_f.content AS raw_content,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      filter.id,
+      'name',
+      filter.name,
+      'tags',
+      jsonb_build_object('id', t.id, 'name', t.name)
+    )
+  ) AS filters,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      i.id,
+      'name',
+      i.long_description,
+      'type',
+      i.insight_type_id
+    )
+  ) AS insights
+FROM
+  processed_feedback f
+  JOIN feedback raw_f ON f.feedback_id = raw_f.id
+WHERE
+  f.project_id = 1401
+  AND raw_f.date >= '2000-01-01' :: date
+  AND raw_f.date <= '2030-01-01' :: date
+  AND EXISTS (
+    SELECT
+      1
+    FROM
+      insight i
+    WHERE
+      i.feedback_id = f.id
+  )
+  AND EXISTS (
     SELECT
       1
     FROM
       tag_feedback_link tfl
+      JOIN tag t ON t.id = tfl.tag_id
+      JOIN filter filter ON filter.id = t.filter_id
     WHERE
       tfl.feedback_id = f.id
   )
-  AND EXISTS (
-    SELECT
-      1
-    FROM
-      tag t
-    WHERE
-      t.id = (
-        SELECT
-          tfl.tag_id
-        FROM
-          tag_feedback_link tfl
-        WHERE
-          tfl.feedback_id = f.id
-      )
-  )
-  AND EXISTS (
-    SELECT
-      1
-    FROM
-      filter filter
-    WHERE
-      filter.id = (
-        SELECT
-          t.filter_id
-        FROM
-          tag t
-        WHERE
-          t.id = (
-            SELECT
-              tfl.tag_id
-            FROM
-              tag_feedback_link tfl
-            WHERE
-              tfl.feedback_id = f.id
-          )
-      )
-  )
-  AND f.project_id = 1401
-  AND raw_f.date >= '2000-01-01' :: date
-  AND raw_f.date <= '2030-01-01' :: date
 GROUP BY
   f.id,
   raw_f.content,
@@ -3839,93 +3653,231 @@ LIMIT
 
 ---
 
+### ✅ Round 28: Add Partial Index on Feedback Date
+
+**🧠 LLM Analysis:**
+> Given the wide date range filter, a partial index on feedback.date for the specified range can reduce the index size and improve scan performance.
+
+**Proposed Strategy:**
+<details><summary>Show SQL & Indexes</summary>
+
+**SQL:**
+```sql
+SELECT
+  DISTINCT ON (f.id) f.id AS feedback_id,
+  raw_f.date AS raw_date,
+  raw_f.content AS raw_content,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      filter.id,
+      'name',
+      filter.name,
+      'tags',
+      jsonb_build_object('id', t.id, 'name', t.name)
+    )
+  ) AS filters,
+  jsonb_agg(
+    DISTINCT jsonb_build_object(
+      'id',
+      i.id,
+      'name',
+      i.long_description,
+      'type',
+      i.insight_type_id
+    )
+  ) AS insights
+FROM
+  processed_feedback f
+  JOIN feedback raw_f ON f.feedback_id = raw_f.id
+  JOIN insight i ON i.feedback_id = f.id
+  JOIN tag_feedback_link tfl ON tfl.feedback_id = f.id
+  JOIN tag t ON t.id = tfl.tag_id
+  JOIN filter filter ON filter.id = t.filter_id
+WHERE
+  f.project_id = 1401
+  AND raw_f.date >= '2000-01-01' :: date
+  AND raw_f.date <= '2030-01-01' :: date
+GROUP BY
+  f.id,
+  raw_f.content,
+  raw_f.date
+ORDER BY
+  f.id
+LIMIT
+  100
+```
+
+**Indexes:**
+```sql
+CREATE INDEX idx_feedback_date_partial ON feedback(date) WHERE date >= '2000-01-01' AND date <= '2030-01-01';
+```
+</details>
+
+**Result:** <span style='color:orange'>Avg: 247.16ms (Improvement: -1009.08%)</span>
+<details><summary>Execution Plan</summary>
+
+```text
+Limit  (cost=30869.85..30934.30 rows=100 width=271) (actual time=431.333..445.024 rows=100 loops=1)
+  Buffers: shared hit=98318
+  ->  Unique  (cost=30869.85..193233.53 rows=251939 width=271) (actual time=431.333..445.012 rows=100 loops=1)
+        Buffers: shared hit=98318
+        ->  GroupAggregate  (cost=30869.85..192603.68 rows=251939 width=271) (actual time=431.332..444.979 rows=100 loops=1)
+              Group Key: f.id, raw_f.content, raw_f.date
+              Buffers: shared hit=98318
+              ->  Incremental Sort  (cost=30869.85..183785.82 rows=251939 width=347) (actual time=431.302..440.051 rows=1802 loops=1)
+                    Sort Key: f.id, raw_f.content, raw_f.date, (jsonb_build_object('id', filter.id, 'name', filter.name, 'tags', jsonb_build_object('id', t.id, 'name', t.name)))
+                    Presorted Key: f.id
+                    Full-sort Groups: 44  Sort Method: quicksort  Average Memory: 52kB  Peak Memory: 116kB
+                    Pre-sorted Groups: 5  Sort Method: quicksort  Average Memory: 48kB  Peak Memory: 129kB
+                    Buffers: shared hit=98318
+                    ->  Nested Loop  (cost=30868.86..176077.29 rows=251939 width=347) (actual time=430.910..437.056 rows=1824 loops=1)
+                          Buffers: shared hit=98318
+                          ->  Nested Loop  (cost=30868.58..169626.20 rows=251939 width=328) (actual time=430.865..432.914 rows=1824 loops=1)
+                                Buffers: shared hit=98276
+                                ->  Nested Loop  (cost=30868.28..162634.59 rows=251939 width=304) (actual time=430.841..432.185 rows=1824 loops=1)
+                                      Buffers: shared hit=98138
+                                      ->  Merge Join  (cost=30867.85..105408.83 rows=253852 width=113) (actual time=430.668..431.189 rows=1824 loops=1)
+                                            Merge Cond: (i.feedback_id = f.id)
+                                            Buffers: shared hit=97726
+                                            ->  Index Scan using idx_insight_feedback_id on insight i  (cost=0.42..81338.48 rows=516983 width=97) (actual time=0.008..59.144 rows=172844 loops=1)
+                                                  Buffers: shared hit=90340
+                                            ->  Sort  (cost=30866.76..31152.13 rows=114148 width=32) (actual time=362.968..363.092 rows=1894 loops=1)
+                                                  Sort Key: f.id
+                                                  Sort Method: quicksort  Memory: 18053kB
+                                                  Buffers: shared hit=7386
+                                                  ->  Hash Join  (cost=1988.51..21278.02 rows=114148 width=32) (actual time=17.077..299.009 rows=254053 loops=1)
+                                                        Hash Cond: (tfl.feedback_id = f.id)
+                                                        Buffers: shared hit=7386
+                                                        ->  Seq Scan on tag_feedback_link tfl  (cost=0.00..16689.94 rows=990294 width=16) (actual time=0.005..75.776 rows=990294 loops=1)
+                                                              Buffers: shared hit=6787
+                                                        ->  Hash  (cost=1653.56..1653.56 rows=26796 width=16) (actual time=6.090..6.091 rows=26246 loops=1)
+                                                              Buckets: 32768  Batches: 1  Memory Usage: 1487kB
+                                                              Buffers: shared hit=599
+                                                              ->  Index Scan using idx8yif864mvs1wcau23awh2227r on processed_feedback f  (cost=0.29..1653.56 rows=26796 width=16) (actual time=0.008..3.368 rows=26246 loops=1)
+                                                                    Index Cond: (project_id = 1401)
+                                                                    Buffers: shared hit=599
+                                      ->  Memoize  (cost=0.43..1.94 rows=1 width=207) (actual time=0.000..0.000 rows=1 loops=1824)
+                                            Cache Key: f.feedback_id
+                                            Cache Mode: logical
+                                            Hits: 1721  Misses: 103  Evictions: 0  Overflows: 0  Memory Usage: 32kB
+                                            Buffers: shared hit=412
+                                            ->  Index Scan using feedback_pkey on feedback raw_f  (cost=0.42..1.93 rows=1 width=207) (actual time=0.002..0.002 rows=1 loops=103)
+                                                  Index Cond: (id = f.feedback_id)
+                                                  Filter: ((date >= '2000-01-01'::date) AND (date <= '2030-01-01'::date))
+                                                  Buffers: shared hit=412
+                                ->  Memoize  (cost=0.30..0.32 rows=1 width=32) (actual time=0.000..0.000 rows=1 loops=1824)
+                                      Cache Key: tfl.tag_id
+                                      Cache Mode: logical
+                                      Hits: 1778  Misses: 46  Evictions: 0  Overflows: 0  Memory Usage: 7kB
+                                      Buffers: shared hit=138
+                                      ->  Index Scan using tag_pkey on tag t  (cost=0.29..0.31 rows=1 width=32) (actual time=0.002..0.002 rows=1 loops=46)
+                                            Index Cond: (id = tfl.tag_id)
+                                            Buffers: shared hit=138
+                          ->  Memoize  (cost=0.29..0.31 rows=1 width=27) (actual time=0.000..0.000 rows=1 loops=1824)
+                                Cache Key: t.filter_id
+                                Cache Mode: logical
+                                Hits: 1810  Misses: 14  Evictions: 0  Overflows: 0  Memory Usage: 2kB
+                                Buffers: shared hit=42
+                                ->  Index Scan using filter_pkey on filter  (cost=0.28..0.30 rows=1 width=27) (actual time=0.003..0.003 rows=1 loops=14)
+                                      Index Cond: (id = t.filter_id)
+                                      Buffers: shared hit=42
+Planning:
+  Buffers: shared hit=75
+Planning Time: 1.610 ms
+Execution Time: 445.090 ms
+```
+</details>
+
+---
+
 ## 📊 Performance Timeline (JSON)
 Raw data for visualization tools.
 ```json
 [
   {
-    "analysis": "The query filters on 'f.project_id = 1401'. Adding an index on 'project_id' in 'processed_feedback' can speed up the filtering process.",
-    "average_time_ms": 252.998,
-    "improvement_pct": -1.382458932766852,
+    "analysis": "The query filters on raw_f.date, but the existing indexes do not cover this column alone. Adding an index on feedback.date will speed up the filtering process.",
+    "average_time_ms": 256.7276418,
+    "improvement_pct": 15.429133752184535,
     "indexes_count": 1,
-    "name": "Index on Processed Feedback Project ID",
+    "name": "Add Index on Feedback Date",
     "round": 1,
     "valid": true
   },
   {
-    "analysis": "The query filters on 'raw_f.date' range. A composite index on 'date' in 'feedback' can improve filtering efficiency.",
-    "average_time_ms": 221.65891660000003,
-    "improvement_pct": 11.175874871417577,
+    "analysis": "The query joins processed_feedback with feedback and insight on feedback_id. Adding a composite index on processed_feedback(feedback_id, project_id) will optimize these joins and the filtering on project_id.",
+    "average_time_ms": 240.11345,
+    "improvement_pct": 6.471524329640772,
     "indexes_count": 1,
-    "name": "Composite Index on Feedback Date",
+    "name": "Add Composite Index on Processed Feedback",
     "round": 2,
     "valid": true
   },
   {
-    "analysis": "The query joins 'tag_feedback_link' on 'feedback_id'. Adding a composite index on 'feedback_id' can improve join performance.",
-    "average_time_ms": 24.627708000000002,
-    "improvement_pct": 88.8893673316817,
+    "analysis": "The query joins tag_feedback_link on feedback_id. Adding an index on tag_feedback_link(feedback_id) will optimize this join.",
+    "average_time_ms": 23.369416,
+    "improvement_pct": 90.26734404091066,
     "indexes_count": 1,
-    "name": "Composite Index on Tag Feedback Link",
+    "name": "Add Index on Tag Feedback Link",
     "round": 3,
     "valid": true
   },
   {
-    "analysis": "The query joins 'insight' on 'feedback_id'. Adding a composite index on 'feedback_id' can improve join performance.",
-    "average_time_ms": null,
-    "improvement_pct": null,
+    "analysis": "The query aggregates insights based on feedback_id and uses insight_type_id and long_description. Adding a covering index on insight(feedback_id) INCLUDE (insight_type_id, long_description) will optimize the aggregation process.",
+    "average_time_ms": 248.2678082,
+    "improvement_pct": -962.3620556029298,
     "indexes_count": 1,
-    "name": "Composite Index on Insight Feedback ID",
+    "name": "Add Covering Index on Insight",
     "round": 4,
-    "valid": false
+    "valid": true
   },
   {
-    "analysis": "The query filters on raw_f.date, which can benefit from an index to speed up the filtering process. This will reduce the time taken to scan the feedback table.",
-    "average_time_ms": 242.23365819999998,
-    "improvement_pct": -883.5818184948431,
+    "analysis": "The query filters on raw_f.date, which is a potential bottleneck due to the range condition. Adding an index on the date column can improve the efficiency of filtering rows based on date.",
+    "average_time_ms": 269.8534916,
+    "improvement_pct": -1054.7292906249775,
     "indexes_count": 1,
     "name": "Index on Feedback Date",
     "round": 5,
     "valid": true
   },
   {
-    "analysis": "The query filters and joins on f.project_id and f.feedback_id. A composite index on these columns can improve the performance of both filtering and joining operations.",
-    "average_time_ms": 247.87224999999998,
-    "improvement_pct": -906.4771354281119,
+    "analysis": "The query joins processed_feedback on project_id and feedback_id. A composite index on these columns can speed up the join operation by reducing the need for sequential scans.",
+    "average_time_ms": 269.3670002,
+    "improvement_pct": -1052.6475466909399,
     "indexes_count": 1,
     "name": "Composite Index on Processed Feedback",
     "round": 6,
     "valid": true
   },
   {
-    "analysis": "The join between tag_feedback_link and processed_feedback on feedback_id can be optimized with an index on tag_feedback_link(feedback_id), reducing the time taken for the join operation.",
-    "average_time_ms": 30.296542,
-    "improvement_pct": -23.01811439375518,
+    "analysis": "The query joins tag_feedback_link on feedback_id. Adding an index on feedback_id can improve the efficiency of this join by enabling faster lookups.",
+    "average_time_ms": 26.139583000000002,
+    "improvement_pct": -11.853813548442977,
     "indexes_count": 1,
-    "name": "Index on Tag Feedback Link Feedback ID",
+    "name": "Index on Tag Feedback Link",
     "round": 7,
     "valid": true
   },
   {
-    "analysis": "Reordering the joins to start with the smallest tables and those with the most selective conditions can improve the query execution plan by reducing intermediate result sizes.",
-    "average_time_ms": 255.4694832,
-    "improvement_pct": -937.325451479285,
+    "analysis": "Reordering the joins to start with the most selective join (processed_feedback and feedback) can reduce the number of rows processed early in the query execution, potentially improving performance.",
+    "average_time_ms": 257.8929084,
+    "improvement_pct": -1003.5487938594615,
     "indexes_count": 0,
     "name": "Rewrite Join Order",
     "round": 8,
     "valid": true
   },
   {
-    "analysis": "The query filters on raw_f.date and joins on f.feedback_id = raw_f.id. Creating a composite index on feedback(date, id) can optimize both the filtering and joining operations, reducing the need for sequential scans.",
-    "average_time_ms": 263.4636582,
-    "improvement_pct": -969.7855366808798,
+    "analysis": "The query filters feedback based on date range and joins on feedback_id. A composite index on (date, id) can speed up both filtering and joining operations.",
+    "average_time_ms": 251.50241659999998,
+    "improvement_pct": -976.2032589945763,
     "indexes_count": 1,
     "name": "Add Composite Index on Feedback Date and ID",
     "round": 9,
     "valid": true
   },
   {
-    "analysis": "The query joins insight on i.feedback_id = f.id. Adding an index on insight(feedback_id) can optimize this join operation, reducing the need for sequential scans.",
+    "analysis": "The query joins insight on feedback_id. Adding an index on insight(feedback_id) can improve the join performance by enabling index-based access.",
     "average_time_ms": null,
     "improvement_pct": null,
     "indexes_count": 1,
@@ -3934,166 +3886,166 @@ Raw data for visualization tools.
     "valid": false
   },
   {
-    "analysis": "The query filters on f.project_id and selects f.id. Creating a covering index on processed_feedback(project_id) INCLUDE (id) can optimize the filtering and avoid heap fetches for the id column.",
-    "average_time_ms": 274.50985000000003,
-    "improvement_pct": -1014.638235925162,
+    "analysis": "The query joins tag_feedback_link on feedback_id and fetches tag_id. A covering index on (feedback_id) INCLUDE (tag_id) can reduce heap fetches and improve join performance.",
+    "average_time_ms": 43.73629999999999,
+    "improvement_pct": -87.15187405624509,
     "indexes_count": 1,
-    "name": "Add Covering Index on Processed Feedback Project ID",
+    "name": "Add Covering Index on Tag Feedback Link",
     "round": 11,
     "valid": true
   },
   {
-    "analysis": "The current join order may not be optimal. By reordering the joins to start with the smallest tables and those with the most selective conditions, we can potentially reduce the size of intermediate results and improve performance.",
-    "average_time_ms": 273.8410582,
-    "improvement_pct": -1011.9226287724379,
+    "analysis": "Rewriting the join order to prioritize smaller tables like filter and tag can reduce the number of rows processed early in the execution plan, potentially improving performance.",
+    "average_time_ms": 253.30035800000002,
+    "improvement_pct": -983.8968248072609,
     "indexes_count": 0,
-    "name": "Rewrite Join Order",
+    "name": "Rewrite Join Order for Filter Efficiency",
     "round": 12,
     "valid": true
   },
   {
-    "analysis": "The query filters on raw_f.date, but the current index on feedback.date is unused. Adding an index on feedback.date could improve filtering efficiency.",
-    "average_time_ms": 269.4305832,
-    "improvement_pct": -994.0140397961513,
+    "analysis": "The query filters on raw_f.date, which can benefit from an index to speed up the filtering process. The current index on feedback (idx_my_feedback_date) is unused, indicating a potential mismatch in query requirements.",
+    "average_time_ms": 244.0663086,
+    "improvement_pct": -944.3834308910416,
     "indexes_count": 1,
-    "name": "Add Index on Feedback Date",
+    "name": "Index on Feedback Date",
     "round": 13,
     "valid": true
   },
   {
-    "analysis": "The query filters on f.project_id, but the current index on processed_feedback.project_id is unused. Adding an index on processed_feedback.project_id could improve filtering efficiency.",
-    "average_time_ms": 285.5558584,
-    "improvement_pct": -1059.4901904797637,
+    "analysis": "The join between tag_feedback_link and processed_feedback on feedback_id can be optimized with an index on tag_feedback_link.feedback_id. This will facilitate faster lookups during the join operation.",
+    "average_time_ms": 40.865875,
+    "improvement_pct": -74.86904679175552,
     "indexes_count": 1,
-    "name": "Add Index on Processed Feedback Project ID",
+    "name": "Index on Tag Feedback Link Feedback ID",
     "round": 14,
     "valid": true
   },
   {
-    "analysis": "The query uses multiple joins which could be optimized by rewriting subqueries to joins, potentially improving execution time by reducing nested loop operations.",
-    "average_time_ms": 274.2847252,
-    "improvement_pct": -1013.7241240638391,
+    "analysis": "The query uses multiple joins which can be optimized by rewriting subqueries to joins where applicable. This approach can reduce the complexity and improve execution time by leveraging hash joins.",
+    "average_time_ms": 239.5890248,
+    "improvement_pct": -925.2246988114722,
     "indexes_count": 0,
     "name": "Rewrite Subquery to Join",
     "round": 15,
     "valid": true
   },
   {
-    "analysis": "Using EXISTS instead of IN for checking existence can lead to early termination, potentially improving performance by avoiding full scans.",
-    "average_time_ms": 248.0461418,
-    "improvement_pct": -907.1832173745115,
+    "analysis": "The query can benefit from using EXISTS for filtering conditions, especially when checking for the existence of related records. This can lead to early termination and reduce the number of rows processed.",
+    "average_time_ms": 249.585392,
+    "improvement_pct": -968.0001246073072,
     "indexes_count": 0,
-    "name": "Use EXISTS Instead of IN",
+    "name": "Use EXISTS for Filter Efficiency",
     "round": 16,
     "valid": true
   },
   {
-    "analysis": "The query filters on raw_f.date, which can benefit from an index to speed up the date range filtering. This should reduce the time spent scanning the feedback table.",
-    "average_time_ms": 246.07150860000002,
-    "improvement_pct": -899.1652840775926,
+    "analysis": "The query filters on raw_f.date, but the existing index on feedback.date is unused. Adding a composite index on feedback_id and date could improve filtering efficiency.",
+    "average_time_ms": null,
+    "improvement_pct": null,
     "indexes_count": 1,
     "name": "Add Index on Feedback Date",
     "round": 17,
-    "valid": true
+    "valid": false
   },
   {
-    "analysis": "The query filters on f.project_id, which can benefit from an index to speed up the filtering on the processed_feedback table. This should reduce the time spent scanning the processed_feedback table.",
-    "average_time_ms": 256.4910834,
-    "improvement_pct": -941.4736255602833,
+    "analysis": "The join between insight and processed_feedback on feedback_id is a potential bottleneck. Adding an index on insight.feedback_id can improve join efficiency.",
+    "average_time_ms": null,
+    "improvement_pct": null,
     "indexes_count": 1,
-    "name": "Add Index on Processed Feedback Project ID",
+    "name": "Add Index on Insight Feedback ID",
     "round": 18,
-    "valid": true
+    "valid": false
   },
   {
-    "analysis": "The query joins on tfl.feedback_id, which can benefit from an index to speed up the join operation. This should reduce the time spent scanning the tag_feedback_link table.",
-    "average_time_ms": 28.016792,
-    "improvement_pct": -13.761264345021457,
+    "analysis": "The join between tag_feedback_link and processed_feedback on feedback_id is a potential bottleneck. Adding an index on tag_feedback_link.feedback_id can improve join efficiency.",
+    "average_time_ms": 22.285209000000002,
+    "improvement_pct": 4.639427018629815,
     "indexes_count": 1,
     "name": "Add Index on Tag Feedback Link Feedback ID",
     "round": 19,
     "valid": true
   },
   {
-    "analysis": "Reordering the joins to start with the smallest tables can reduce the initial dataset size and improve performance. This approach targets the join order to optimize the execution plan.",
-    "average_time_ms": 256.598542,
-    "improvement_pct": -941.9099576785627,
+    "analysis": "Changing the join order to start with the most selective condition (project_id) could reduce the number of rows processed early in the query execution.",
+    "average_time_ms": 265.518583,
+    "improvement_pct": -1091.4565530886425,
     "indexes_count": 0,
     "name": "Rewrite Join Order",
     "round": 20,
     "valid": true
   },
   {
-    "analysis": "The JOIN between insight and processed_feedback on feedback_id is a potential bottleneck. Adding an index on insight.feedback_id can improve the efficiency of this join.",
+    "analysis": "The JOIN between processed_feedback and feedback on feedback_id is a potential bottleneck due to lack of an index on feedback_id in the feedback table. Adding an index will allow for faster lookup and reduce the time spent on this join.",
     "average_time_ms": null,
     "improvement_pct": null,
     "indexes_count": 1,
-    "name": "Add Index on Insight Feedback ID",
+    "name": "Add Index on Feedback ID",
     "round": 21,
     "valid": false
   },
   {
-    "analysis": "The WHERE clause filters feedback by date range, and the JOIN uses feedback_id. A composite index on feedback(date, id) can optimize both filtering and joining.",
-    "average_time_ms": 258.283383,
-    "improvement_pct": -948.7511992589809,
+    "analysis": "The query filters processed_feedback by project_id and joins on feedback_id. A composite index on these columns can improve the efficiency of filtering and joining operations.",
+    "average_time_ms": 262.1885752,
+    "improvement_pct": -1076.5138715997682,
     "indexes_count": 1,
-    "name": "Add Composite Index on Feedback Date and ID",
+    "name": "Add Composite Index on Project ID and Feedback ID",
     "round": 22,
     "valid": true
   },
   {
-    "analysis": "The WHERE clause filters processed_feedback by project_id. A partial index on processed_feedback(project_id) for project_id = 1401 can reduce the index size and improve scan performance.",
-    "average_time_ms": 253.7774668,
-    "improvement_pct": -930.4550744226785,
-    "indexes_count": 1,
-    "name": "Add Partial Index on Processed Feedback Project ID",
+    "analysis": "The aggregation of filters and insights could be optimized by ensuring that the joins are efficiently handled. Rewriting the query to use JOINs instead of subqueries can improve performance by reducing nested operations.",
+    "average_time_ms": 252.5996916,
+    "improvement_pct": -1033.4858542273485,
+    "indexes_count": 0,
+    "name": "Rewrite Subquery to Join",
     "round": 23,
     "valid": true
   },
   {
-    "analysis": "The current query uses multiple JOINs which might be inefficient. Using EXISTS for checking the presence of related records can reduce the need for aggregating large datasets.",
-    "average_time_ms": null,
-    "improvement_pct": null,
-    "indexes_count": 0,
-    "name": "Rewrite Join with EXISTS",
+    "analysis": "The JOIN between processed_feedback and tag_feedback_link on feedback_id could be optimized by adding an index on feedback_id in the tag_feedback_link table. This will reduce the time spent on this join.",
+    "average_time_ms": 51.332400199999995,
+    "improvement_pct": -130.3429157877765,
+    "indexes_count": 1,
+    "name": "Add Index on Tag Feedback Link Feedback ID",
     "round": 24,
-    "valid": false
+    "valid": true
   },
   {
-    "analysis": "The query filters on f.project_id, which is a potential bottleneck due to lack of an index. Adding an index on project_id can speed up the filtering process.",
-    "average_time_ms": 253.4191498,
-    "improvement_pct": -929.0001400049082,
+    "analysis": "The query filters on raw_f.date, which is not efficiently indexed. Adding an index on feedback.date will improve the filtering performance, especially given the wide date range.",
+    "average_time_ms": 247.6626416,
+    "improvement_pct": -1011.3319224423697,
     "indexes_count": 1,
-    "name": "Add Index on Processed Feedback Project ID",
+    "name": "Add Index on Feedback Date",
     "round": 25,
     "valid": true
   },
   {
-    "analysis": "The query filters on raw_f.date and joins on raw_f.id. A composite index on these columns can improve both filtering and join performance.",
-    "average_time_ms": 268.7209666,
-    "improvement_pct": -991.1326648829846,
+    "analysis": "The query joins insight on i.feedback_id = f.id and filters on f.project_id. A composite index on insight(feedback_id, project_id) will speed up the join and filtering process.",
+    "average_time_ms": 239.13879179999998,
+    "improvement_pct": -973.0830112475047,
     "indexes_count": 1,
-    "name": "Add Composite Index on Feedback Date and ID",
+    "name": "Add Composite Index on Insight Feedback ID and Project ID",
     "round": 26,
     "valid": true
   },
   {
-    "analysis": "The query joins on tfl.feedback_id, which is a potential bottleneck due to lack of an index. Adding an index on feedback_id can speed up the join process.",
-    "average_time_ms": 32.119333,
-    "improvement_pct": -30.419497421359694,
-    "indexes_count": 1,
-    "name": "Add Index on Tag Feedback Link Feedback ID",
-    "round": 27,
-    "valid": true
-  },
-  {
-    "analysis": "The query performs multiple joins which can be optimized by using EXISTS for filtering. This can reduce the number of rows processed in joins.",
+    "analysis": "The query uses multiple joins which can be optimized by using EXISTS for checking the existence of related records, potentially reducing the overhead of aggregating large datasets.",
     "average_time_ms": null,
     "improvement_pct": null,
     "indexes_count": 0,
     "name": "Rewrite Join with EXISTS",
-    "round": 28,
+    "round": 27,
     "valid": false
+  },
+  {
+    "analysis": "Given the wide date range filter, a partial index on feedback.date for the specified range can reduce the index size and improve scan performance.",
+    "average_time_ms": 247.1617832,
+    "improvement_pct": -1009.0844299463379,
+    "indexes_count": 1,
+    "name": "Add Partial Index on Feedback Date",
+    "round": 28,
+    "valid": true
   }
 ]
 ```

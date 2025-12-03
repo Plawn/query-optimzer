@@ -38,6 +38,33 @@ pub struct ReportGenerator {
 }
 
 impl ReportGenerator {
+    /// Get the baseline result
+    pub fn baseline(&self) -> Option<&CandidateResult> {
+        self.baseline.as_ref()
+    }
+
+    /// Get the best candidate result
+    pub fn best_candidate(&self) -> Option<&CandidateResult> {
+        self.best_candidate.as_ref()
+    }
+
+    /// Get all optimization attempts
+    pub fn attempts(&self) -> &[CandidateResult] {
+        &self.attempts
+    }
+
+    /// Get the schema snapshot
+    pub fn schema_snapshot(&self) -> &str {
+        &self.schema_snapshot
+    }
+
+    /// Get the start time
+    pub fn start_time(&self) -> chrono::DateTime<Local> {
+        self.start_time
+    }
+}
+
+impl ReportGenerator {
     pub fn new(schema: String) -> Self {
         Self {
             baseline: None,
@@ -265,5 +292,160 @@ impl ReportGenerator {
 
         info!("Report generated: optimization_report.md");
         Ok(())
+    }
+
+    /// Generate the markdown report as a String (without writing to file)
+    pub fn to_markdown(&self) -> String {
+        let mut output = String::new();
+
+        output.push_str("# SQL Optimization Report\n");
+        output.push_str(&format!(
+            "**Date:** {}\n",
+            self.start_time.format("%Y-%m-%d %H:%M:%S")
+        ));
+        output.push_str(&format!("**Total Iterations:** {}\n\n", self.attempts.len()));
+
+        // 1. BEST RESULT SECTION
+        if let Some(best) = &self.best_candidate {
+            output.push_str("## Best Optimization Strategy\n");
+            output.push_str(&format!("**Strategy Name:** {}\n", best.name));
+
+            if let Some(m) = &best.metrics {
+                output.push_str(&format!("- **Average Time:** `{:.4} ms`\n", m.average_time_ms));
+                if let Some(base) = &self.baseline {
+                    let base_time = base.metrics.as_ref().unwrap().average_time_ms;
+                    let speedup = base_time / m.average_time_ms;
+                    output.push_str(&format!("- **Speedup:** `{:.2}x` faster\n", speedup));
+                }
+            }
+
+            output.push_str("\n### Optimized SQL\n");
+            output.push_str(&format!(
+                "```sql\n{}\n```\n",
+                Self::format_sql_display(&best.sql)
+            ));
+
+            if !best.indexes.is_empty() {
+                output.push_str("### Required Indexes\n");
+                output.push_str("```sql\n");
+                for idx in &best.indexes {
+                    output.push_str(&format!("{};\n", idx));
+                }
+                output.push_str("```\n");
+            }
+            output.push_str("\n---\n");
+        }
+
+        // 2. SCHEMA
+        output.push_str("## Database Context\n");
+        output.push_str(&format!(
+            "<details><summary>Click to view Schema</summary>\n\n```\n{}\n```\n</details>\n\n",
+            self.schema_snapshot
+        ));
+
+        // 3. BASELINE
+        if let Some(base) = &self.baseline {
+            output.push_str("## Baseline\n");
+            if let Some(m) = &base.metrics {
+                output.push_str(&format!("- **Time:** {:.2} ms\n", m.average_time_ms));
+                output.push_str(&format!(
+                    "<details><summary>Baseline Plan</summary>\n\n```text\n{}\n```\n</details>\n\n",
+                    m.execution_plan
+                ));
+            }
+        }
+
+        // 4. TIMELINE
+        output.push_str("## Iteration Log\n");
+
+        for attempt in &self.attempts {
+            let icon = if attempt.is_valid {
+                if attempt.metrics.as_ref().unwrap().average_time_ms
+                    < self.baseline.as_ref().unwrap().metrics.as_ref().unwrap().average_time_ms
+                {
+                    "[OK]"
+                } else {
+                    "[SLOW]"
+                }
+            } else {
+                "[FAIL]"
+            };
+
+            output.push_str(&format!(
+                "### {} Round {}: {}\n",
+                icon, attempt.id, attempt.name
+            ));
+
+            // Analysis
+            output.push_str("\n**LLM Analysis:**\n");
+            output.push_str(&format!("> {}\n\n", attempt.analysis.replace('\n', "\n> ")));
+
+            // Proposed SQL & Indexes
+            output.push_str("**Proposed Strategy:**\n");
+            output.push_str("<details><summary>Show SQL & Indexes</summary>\n\n");
+
+            output.push_str("**SQL:**\n");
+            output.push_str(&format!(
+                "```sql\n{}\n```\n",
+                Self::format_sql_display(&attempt.sql)
+            ));
+
+            if !attempt.indexes.is_empty() {
+                output.push_str("\n**Indexes:**\n");
+                output.push_str("```sql\n");
+                for idx in &attempt.indexes {
+                    output.push_str(&format!("{};\n", idx));
+                }
+                output.push_str("```\n");
+            }
+            output.push_str("</details>\n\n");
+
+            // Result
+            match &attempt.failure_reason {
+                FailureReason::None => {
+                    let m = attempt.metrics.as_ref().unwrap();
+                    output.push_str(&format!(
+                        "**Result:** Avg: {:.2}ms (Improvement: {:+.2}%)\n",
+                        m.average_time_ms,
+                        attempt.improvement_pct.unwrap_or(0.0)
+                    ));
+
+                    output.push_str(&format!(
+                        "<details><summary>Execution Plan</summary>\n\n```text\n{}\n```\n</details>\n",
+                        m.execution_plan
+                    ));
+                }
+                reason => {
+                    output.push_str(&format!("**Failed:** {}\n", reason));
+                }
+            }
+            output.push_str("\n---\n\n");
+        }
+
+        // 5. JSON DATA SECTION
+        output.push_str("## Performance Timeline (JSON)\n");
+        output.push_str("Raw data for visualization tools.\n");
+
+        let json_data: Vec<_> = self
+            .attempts
+            .iter()
+            .map(|a| {
+                json!({
+                    "round": a.id,
+                    "name": a.name,
+                    "valid": a.is_valid,
+                    "average_time_ms": a.metrics.as_ref().map(|m| m.average_time_ms),
+                    "improvement_pct": a.improvement_pct,
+                    "indexes_count": a.indexes.len(),
+                    "analysis": a.analysis
+                })
+            })
+            .collect();
+
+        if let Ok(json_str) = serde_json::to_string_pretty(&json_data) {
+            output.push_str(&format!("```json\n{}\n```\n", json_str));
+        }
+
+        output
     }
 }

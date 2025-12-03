@@ -1,25 +1,13 @@
-mod benchmark;
-mod config;
-mod db;
-mod explain_parser;
-mod llm;
-mod optimizer;
-mod report;
-mod types;
-mod utils;
-
 use anyhow::Result;
 use dotenv::dotenv;
 use std::sync::Arc;
 use tracing::info;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use crate::benchmark::{run_baseline, test_parameter_variations};
-use crate::config::load_config;
-use crate::db::get_enriched_schema;
-use crate::optimizer::run_optimization_loop;
-use crate::report::{print_summary, ReportGenerator};
-use crate::types::AppContext;
+use sql_optimizer::{
+    get_enriched_schema, load_config, print_summary, run_baseline, run_optimization_loop,
+    test_parameter_variations, AppContext, ReportGenerator,
+};
 
 /// Initialize the tracing/logging subsystem.
 fn init_logging() {
