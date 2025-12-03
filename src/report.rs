@@ -8,6 +8,27 @@ use tracing::info;
 
 use crate::types::{CandidateResult, FailureReason};
 
+/// Print final optimization summary to logs.
+pub fn print_summary(baseline_time: f64, best_result: &CandidateResult) {
+    let final_time = best_result.metrics.as_ref().unwrap().average_time_ms;
+    let total_improvement = ((baseline_time - final_time) / baseline_time) * 100.0;
+
+    info!("=== OPTIMIZATION COMPLETE ===");
+    info!("Baseline:    {:.2}ms", baseline_time);
+    info!("Optimized:   {:.2}ms", final_time);
+    info!("Improvement: {:.1}%", total_improvement);
+    info!("Best strategy: {}", best_result.name);
+
+    if !best_result.indexes.is_empty() {
+        info!("Required indexes:");
+        for idx in &best_result.indexes {
+            info!("  {}", idx);
+        }
+    }
+
+    info!("Report saved to: optimization_report.md");
+}
+
 pub struct ReportGenerator {
     baseline: Option<CandidateResult>,
     best_candidate: Option<CandidateResult>,

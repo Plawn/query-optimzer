@@ -1,7 +1,10 @@
+use anyhow::Result;
 use async_openai::{config::AzureConfig, Client};
 use serde::{Deserialize, Serialize};
+use sqlx::postgres::PgPoolOptions;
 use sqlx::PgPool;
 use std::collections::HashMap;
+use std::env;
 
 use crate::config::AppConfig;
 
@@ -510,4 +513,30 @@ pub struct AppContext {
     pub pool: PgPool,
     pub llm_client: Client<AzureConfig>,
     pub config: AppConfig,
+}
+
+impl AppContext {
+    /// Create the application context with database pool and LLM client.
+    pub async fn new(config: AppConfig) -> Result<Self> {
+        let pool = PgPoolOptions::new()
+            .max_connections(5)
+            .connect(&config.database_url)
+            .await?;
+
+        let azure_config = AzureConfig::new()
+            .with_api_base(
+                env::var("AZURE_OPENAI_ENDPOINT").expect("AZURE_OPENAI_ENDPOINT not set"),
+            )
+            .with_api_version("2024-02-15-preview")
+            .with_deployment_id(
+                env::var("AZURE_DEPLOYMENT_ID").expect("AZURE_DEPLOYMENT_ID not set"),
+            )
+            .with_api_key(env::var("AZURE_OPENAI_API_KEY").expect("AZURE_OPENAI_API_KEY not set"));
+
+        Ok(Self {
+            pool,
+            llm_client: Client::with_config(azure_config),
+            config,
+        })
+    }
 }

@@ -1,9 +1,9 @@
-use anyhow::Result;
-use regex::Regex;
+use anyhow::{anyhow, Result};
 use once_cell::sync::Lazy;
+use regex::Regex;
 use std::sync::Arc;
 use std::time::Instant;
-use tracing::instrument;
+use tracing::{info, instrument, warn};
 
 use crate::db::{check_hypothetical_utility, get_checksum, get_query_plan};
 use crate::explain_parser::parse_explain_text;
@@ -96,6 +96,8 @@ pub async fn benchmark_candidate(
             if !err_msg.contains("already exists") && !err_msg.contains("42P07") {
                 res.failure_reason =
                     FailureReason::Runtime(format!("Index Creation Failed: {}", err_msg));
+                // Rollback failed transaction before returning
+                let _ = tx.rollback().await;
                 return Ok(res);
             }
         }
@@ -119,6 +121,7 @@ pub async fn benchmark_candidate(
             } else {
                 FailureReason::Runtime(err_str)
             };
+            let _ = tx.rollback().await;
             return Ok(res);
         }
     };
@@ -129,6 +132,7 @@ pub async fn benchmark_candidate(
                 "Data Mismatch! Got {} rows (expected {}), hash differs",
                 cnt, base_cnt
             ));
+            let _ = tx.rollback().await;
             return Ok(res);
         }
     }
@@ -161,6 +165,7 @@ pub async fn benchmark_candidate(
                 } else {
                     FailureReason::Runtime(err_str)
                 };
+                let _ = tx.rollback().await;
                 return Ok(res);
             }
         }
@@ -169,15 +174,32 @@ pub async fn benchmark_candidate(
     tx.rollback().await?;
 
     durations.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let avg = durations.iter().sum::<f64>() / durations.len() as f64;
+
+    // Use trimmed mean (remove min/max outliers) if we have enough samples
+    let trimmed_avg = if durations.len() >= 4 {
+        let trimmed: Vec<f64> = durations[1..durations.len() - 1].to_vec();
+        trimmed.iter().sum::<f64>() / trimmed.len() as f64
+    } else {
+        durations.iter().sum::<f64>() / durations.len() as f64
+    };
+
+    // Use median for even more stability
+    let median = if durations.len() % 2 == 0 {
+        (durations[durations.len() / 2 - 1] + durations[durations.len() / 2]) / 2.0
+    } else {
+        durations[durations.len() / 2]
+    };
+
+    // Use the more conservative of trimmed mean and median
+    let stable_time = trimmed_avg.max(median);
 
     if let Some(base_ms) = baseline_time {
-        res.improvement_pct = Some((base_ms - avg) / base_ms * 100.0);
+        res.improvement_pct = Some((base_ms - stable_time) / base_ms * 100.0);
     }
 
     res.is_valid = true;
     res.metrics = Some(BenchmarkMetrics {
-        average_time_ms: avg,
+        average_time_ms: stable_time,
         min_time_ms: *durations.first().unwrap_or(&0.0),
         max_time_ms: *durations.last().unwrap_or(&0.0),
         execution_plan: plan,
@@ -188,36 +210,116 @@ pub async fn benchmark_candidate(
     Ok(res)
 }
 
-/// Benchmark with different parameter values to test plan stability
-pub async fn benchmark_with_variations(
-    ctx: &Arc<AppContext>,
-    sql: &str,
-    param_variations: &[(&str, &str)], // (placeholder, new_value)
-    timeout_sec: u64,
-) -> Result<Vec<(String, f64)>> {
-    let mut results = Vec::new();
+/// Run baseline benchmark and return result with baseline targets for validation.
+pub async fn run_baseline(ctx: &Arc<AppContext>) -> Result<(CandidateResult, (i64, i64))> {
+    info!("Running baseline...");
+    let baseline_cand = LlmCandidate {
+        name: "Baseline".into(),
+        analysis: "Initial baseline execution".into(),
+        sql: ctx.config.query.clone(),
+        indexes: vec![],
+        optimization_type: None,
+    };
 
-    for (placeholder, value) in param_variations {
-        let varied_sql = sql.replace(placeholder, value);
-        let mut tx = ctx.pool.begin().await?;
+    let result = benchmark_candidate(ctx, &baseline_cand, None, None, 0, None).await?;
 
-        let _ = sqlx::query(&format!("SET LOCAL statement_timeout = '{}'", timeout_sec * 1000))
-            .execute(&mut *tx)
-            .await;
+    if !result.is_valid {
+        return Err(anyhow!("Baseline query failed: {}", result.failure_reason));
+    }
+
+    let baseline_time = result.metrics.as_ref().unwrap().average_time_ms;
+    info!("Baseline: {:.2}ms", baseline_time);
+
+    // Get baseline targets for correctness verification
+    let mut tx = ctx.pool.begin().await?;
+    let (_, checksum) = get_checksum(&mut tx, &ctx.config.query).await?;
+    tx.rollback().await?;
+    let baseline_targets = (result.metrics.as_ref().unwrap().rows_returned, checksum);
+
+    Ok((result, baseline_targets))
+}
+
+
+/// Check if query contains $N parameter placeholders.
+fn has_param_placeholders(sql: &str) -> bool {
+    sql.contains("$1")
+}
+
+/// Substitute $1, $2, etc. with provided parameter values.
+fn substitute_params(sql: &str, params: &[String]) -> String {
+    let mut result = sql.to_string();
+    for (i, param) in params.iter().enumerate() {
+        let placeholder = format!("${}", i + 1);
+        result = result.replace(&placeholder, param);
+    }
+    result
+}
+
+/// Test query stability with parameter variations.
+/// Only runs if:
+/// 1. Query contains $N placeholders
+/// 2. param_variations is configured in config.yaml
+pub async fn test_parameter_variations(ctx: &Arc<AppContext>, best_result: &CandidateResult) {
+    if best_result.name == "Baseline" {
+        return;
+    }
+
+    // Skip if no parameter placeholders in query
+    if !has_param_placeholders(&best_result.sql) {
+        return;
+    }
+
+    // Skip if no variations configured
+    if ctx.config.param_variations.is_empty() {
+        info!("Skipping parameter variation test (no param_variations configured)");
+        return;
+    }
+
+    info!("Testing query stability with {} parameter variations...", ctx.config.param_variations.len());
+
+    let mut times: Vec<f64> = Vec::new();
+
+    for (i, params) in ctx.config.param_variations.iter().enumerate() {
+        let varied_sql = substitute_params(&best_result.sql, params);
+
+        let mut tx = ctx.pool.begin().await.unwrap();
+        let _ = sqlx::query(&format!(
+            "SET LOCAL statement_timeout = '{}'",
+            ctx.config.bench_timeout_sec * 1000
+        ))
+        .execute(&mut *tx)
+        .await;
 
         let start = Instant::now();
         match sqlx::query(&varied_sql).fetch_all(&mut *tx).await {
             Ok(_) => {
                 let elapsed = start.elapsed().as_secs_f64() * 1000.0;
-                results.push((value.to_string(), elapsed));
+                info!("  Variation {}: {:.2}ms", i + 1, elapsed);
+                times.push(elapsed);
             }
-            Err(_) => {
-                results.push((value.to_string(), f64::MAX));
+            Err(e) => {
+                warn!("  Variation {} failed: {}", i + 1, e);
             }
         }
 
-        tx.rollback().await?;
+        let _ = tx.rollback().await;
     }
 
-    Ok(results)
+    if times.len() >= 2 {
+        let max_time = times.iter().cloned().fold(0.0, f64::max);
+        let min_time = times.iter().cloned().fold(f64::MAX, f64::min);
+        let variance = (max_time - min_time) / min_time * 100.0;
+
+        if variance > 50.0 {
+            warn!(
+                "Query performance varies significantly across parameters ({:.1}% variance)",
+                variance
+            );
+        } else {
+            info!(
+                "Query performance is stable across parameter variations ({:.1}% variance)",
+                variance
+            );
+        }
+    }
 }

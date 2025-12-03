@@ -190,8 +190,9 @@ FAILURES TO AVOID:
 {failures}
 
 TASK:
-Based on the bottleneck analysis and diagnosed issues above, propose 2 DIFFERENT optimization strategies.
+Based on the bottleneck analysis and diagnosed issues above, propose 3-4 DIFFERENT optimization strategies.
 Each should target a specific issue identified in the plan.
+IMPORTANT: Always include at least one index on JOIN columns (foreign keys used in JOIN conditions).
 If indexes haven't helped, try query rewrites. If rewrites haven't helped, try combined approaches.
 "#,
         sql = current_best.sql,
@@ -218,7 +219,7 @@ If indexes haven't helped, try query rewrites. If rewrites haven't helped, try c
         .response_format(ChatCompletionResponseFormat {
             r#type: ChatCompletionResponseFormatType::JsonObject,
         })
-        .temperature(0.3) // Slightly higher for more diverse suggestions
+        .temperature(0.2) // Lower for more consistent results
         .build()?;
 
     let response = ctx
