@@ -1,8 +1,12 @@
 use anyhow::{anyhow, Context, Result};
-use async_openai::types::{
-    ChatCompletionRequestMessage, ChatCompletionRequestSystemMessageArgs,
-    ChatCompletionRequestUserMessageArgs, ChatCompletionResponseFormat,
-    ChatCompletionResponseFormatType, CreateChatCompletionRequestArgs,
+use async_openai::{
+    config::Config,
+    types::{
+        ChatCompletionRequestMessage, ChatCompletionRequestSystemMessageArgs,
+        ChatCompletionRequestUserMessageArgs, ChatCompletionResponseFormat,
+        ChatCompletionResponseFormatType, CreateChatCompletionRequestArgs,
+    },
+    Client,
 };
 use std::sync::Arc;
 
@@ -12,6 +16,131 @@ use crate::types::{
     OptimizationHistory, OptimizationStrategy, ParsedPlan,
 };
 use crate::utils::extract_json;
+
+// =============================================================================
+// LLM Request Helper
+// =============================================================================
+
+/// Send a request to the LLM and parse the response into candidates
+async fn send_llm_request<C: Config>(
+    client: &Client<C>,
+    system_prompt: String,
+    user_content: String,
+) -> Result<Vec<LlmCandidate>> {
+    let request = CreateChatCompletionRequestArgs::default()
+        .messages(vec![
+            ChatCompletionRequestMessage::System(
+                ChatCompletionRequestSystemMessageArgs::default()
+                    .content(system_prompt)
+                    .build()?,
+            ),
+            ChatCompletionRequestMessage::User(
+                ChatCompletionRequestUserMessageArgs::default()
+                    .content(user_content)
+                    .build()?,
+            ),
+        ])
+        .response_format(ChatCompletionResponseFormat {
+            r#type: ChatCompletionResponseFormatType::JsonObject,
+        })
+        .temperature(0.2)
+        .build()?;
+
+    let response = client
+        .chat()
+        .create(request)
+        .await
+        .context("LLM API Error")?;
+
+    let content = response
+        .choices
+        .first()
+        .context("No response from LLM")?
+        .message
+        .content
+        .clone()
+        .unwrap_or_default();
+
+    let clean = extract_json(&content)?;
+    let proposal: LlmProposal =
+        serde_json::from_str(&clean).map_err(|e| anyhow!("JSON Parse Error: {}. Raw: {}", e, content))?;
+
+    Ok(proposal.candidates)
+}
+
+// =============================================================================
+// Prompt Building Helpers
+// =============================================================================
+
+/// Build the plan analysis section for prompts
+fn build_plan_analysis(parsed_plan: Option<&ParsedPlan>, current_best: &CandidateResult) -> String {
+    if let Some(plan) = parsed_plan {
+        generate_bottleneck_summary(plan)
+    } else if let Some(metrics) = &current_best.metrics {
+        format!(
+            "RAW PLAN:\n{}",
+            &metrics.execution_plan[..metrics.execution_plan.len().min(3000)]
+        )
+    } else {
+        "Plan unavailable".to_string()
+    }
+}
+
+/// Common JSON output rules for all prompts
+const JSON_OUTPUT_RULES: &str = r#"RULES:
+1. OUTPUT JSON ONLY - no markdown, no explanation outside JSON
+2. Format: { "candidates": [ { "name": "Short Name", "analysis": "Your reasoning", "sql": "Full SQL", "indexes": ["CREATE INDEX ..."], "optimization_type": "type" } ] }
+3. "sql" must be SEMANTICALLY EQUIVALENT (same results)
+4. "indexes": NO CONCURRENTLY keyword"#;
+
+/// Build failure log from previous attempts
+fn build_failure_log(previous_attempts: &[CandidateResult]) -> String {
+    let mut failure_log = String::new();
+    for att in previous_attempts.iter().rev().take(4) {
+        match &att.failure_reason {
+            FailureReason::Syntax(s) => {
+                failure_log.push_str(&format!("- SYNTAX ERROR: '{}' -> {}\n", att.name, s));
+            }
+            FailureReason::Logic(_) => {
+                failure_log.push_str(&format!(
+                    "- LOGIC ERROR: '{}' -> Results didn't match baseline\n",
+                    att.name
+                ));
+            }
+            FailureReason::None => {
+                if let Some(imp) = att.improvement_pct {
+                    if imp < 0.0 {
+                        failure_log.push_str(&format!(
+                            "- SLOWER: '{}' was {:.1}% slower\n",
+                            att.name, -imp
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    failure_log
+}
+
+/// Build skip guidance from optimization history
+fn build_skip_guidance(history: &OptimizationHistory) -> String {
+    let skip_types: Vec<String> = history
+        .failed_types
+        .iter()
+        .filter(|(opt_type, _)| history.should_skip(opt_type))
+        .map(|(opt_type, count)| format!("{:?} (failed {} times)", opt_type, count))
+        .collect();
+
+    if skip_types.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\nSKIP THESE APPROACHES (repeatedly failed):\n  - {}\n",
+            skip_types.join("\n  - ")
+        )
+    }
+}
 
 /// Generate diagnosis context for LLM
 fn generate_diagnosis_context(plan: &ParsedPlan) -> String {
@@ -89,61 +218,21 @@ pub async fn generate_candidates(
     history: &OptimizationHistory,
     strategy: &OptimizationStrategy,
 ) -> Result<Vec<LlmCandidate>> {
-    // Build context sections
     let schema_context = schema.to_llm_context();
     let history_context = history.to_llm_context();
     let phase_guidance = strategy.get_phase_guidance();
 
     // Build failure history
-    let mut failure_log = String::new();
-    for att in previous_attempts.iter().rev().take(4) {
-        match &att.failure_reason {
-            FailureReason::Syntax(s) => {
-                failure_log.push_str(&format!(
-                    "- SYNTAX ERROR: '{}' -> {}\n",
-                    att.name, s
-                ))
-            }
-            FailureReason::Logic(_) => {
-                failure_log.push_str(&format!(
-                    "- LOGIC ERROR: '{}' -> Results didn't match baseline\n",
-                    att.name
-                ))
-            }
-            FailureReason::None => {
-                if let Some(imp) = att.improvement_pct {
-                    if imp < 0.0 {
-                        failure_log.push_str(&format!(
-                            "- SLOWER: '{}' was {:.1}% slower\n",
-                            att.name, -imp
-                        ));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
+    let failure_log = build_failure_log(previous_attempts);
 
     // Generate plan analysis with diagnosis
-    let (plan_analysis, diagnosis) = if let Some(plan) = parsed_plan {
-        (generate_bottleneck_summary(plan), generate_diagnosis_context(plan))
-    } else if let Some(metrics) = &current_best.metrics {
-        (format!("RAW PLAN:\n{}", &metrics.execution_plan[..metrics.execution_plan.len().min(3000)]), String::new())
-    } else {
-        ("Plan unavailable".to_string(), String::new())
-    };
+    let plan_analysis = build_plan_analysis(parsed_plan, current_best);
+    let diagnosis = parsed_plan
+        .map(generate_diagnosis_context)
+        .unwrap_or_default();
 
     // Build skip list from history
-    let skip_types: Vec<String> = history.failed_types.iter()
-        .filter(|(opt_type, _)| history.should_skip(opt_type))
-        .map(|(opt_type, count)| format!("{:?} (failed {} times)", opt_type, count))
-        .collect();
-
-    let skip_guidance = if skip_types.is_empty() {
-        String::new()
-    } else {
-        format!("\nSKIP THESE APPROACHES (repeatedly failed):\n  - {}\n", skip_types.join("\n  - "))
-    };
+    let skip_guidance = build_skip_guidance(history);
 
     let system_prompt = format!(
         r#"You are a PostgreSQL Performance Expert specialized in query optimization.
@@ -156,15 +245,11 @@ pub async fn generate_candidates(
 
 CURRENT PHASE: {phase}
 
-RULES:
-1. OUTPUT JSON ONLY - no markdown, no explanation outside JSON
-2. Format: {{ "candidates": [ {{ "name": "Short Name", "analysis": "Your reasoning", "sql": "Full SQL", "indexes": ["CREATE INDEX ..."], "optimization_type": "type" }} ] }}
-3. "analysis" MUST include:
+{json_rules}
+5. "analysis" MUST include:
    - The specific bottleneck you identified (node type, table, time)
    - WHY your solution addresses it
    - Expected improvement rationale
-4. "sql" must be SEMANTICALLY EQUIVALENT (same results)
-5. "indexes": NO CONCURRENTLY keyword
 6. "optimization_type": One of: AddIndex, AddCoveringIndex, AddCompositeIndex, AddPartialIndex, RewriteSubquery, RewriteJoin, ChangeJoinOrder, AddLimit, UseExists, Other
 
 CRITICAL: Do NOT repeat failed approaches. Study the failures below.
@@ -173,6 +258,7 @@ CRITICAL: Do NOT repeat failed approaches. Study the failures below.
         few_shot = FEW_SHOT_EXAMPLES,
         history_context = history_context,
         phase = phase_guidance,
+        json_rules = JSON_OUTPUT_RULES,
     );
 
     let user_content = format!(
@@ -203,46 +289,7 @@ If indexes haven't helped, try query rewrites. If rewrites haven't helped, try c
         failures = if failure_log.is_empty() { "None yet".to_string() } else { failure_log },
     );
 
-    let request = CreateChatCompletionRequestArgs::default()
-        .messages(vec![
-            ChatCompletionRequestMessage::System(
-                ChatCompletionRequestSystemMessageArgs::default()
-                    .content(system_prompt)
-                    .build()?,
-            ),
-            ChatCompletionRequestMessage::User(
-                ChatCompletionRequestUserMessageArgs::default()
-                    .content(user_content)
-                    .build()?,
-            ),
-        ])
-        .response_format(ChatCompletionResponseFormat {
-            r#type: ChatCompletionResponseFormatType::JsonObject,
-        })
-        .temperature(0.2) // Lower for more consistent results
-        .build()?;
-
-    let response = ctx
-        .llm_client
-        .chat()
-        .create(request)
-        .await
-        .context("LLM API Error")?;
-
-    let content = response
-        .choices
-        .first()
-        .context("No response from LLM")?
-        .message
-        .content
-        .clone()
-        .unwrap_or_default();
-
-    let clean = extract_json(&content)?;
-    let proposal: LlmProposal =
-        serde_json::from_str(&clean).map_err(|e| anyhow!("JSON Parse Error: {}. Raw: {}", e, content))?;
-
-    Ok(proposal.candidates)
+    send_llm_request(&ctx.llm_client, system_prompt, user_content).await
 }
 
 /// Generate incremental candidates - test one change at a time
@@ -253,12 +300,7 @@ pub async fn generate_incremental_candidates(
     parsed_plan: Option<&ParsedPlan>,
 ) -> Result<Vec<LlmCandidate>> {
     let schema_context = schema.to_llm_context();
-
-    let plan_analysis = if let Some(plan) = parsed_plan {
-        generate_bottleneck_summary(plan)
-    } else {
-        "Plan unavailable".to_string()
-    };
+    let plan_analysis = build_plan_analysis(parsed_plan, current_best);
 
     let system_prompt = format!(
         r#"You are a PostgreSQL Performance Expert.
@@ -267,17 +309,16 @@ pub async fn generate_incremental_candidates(
 
 TASK: Generate SINGLE, ISOLATED optimizations to test individually.
 
-RULES:
-1. OUTPUT JSON ONLY
-2. Format: {{ "candidates": [ {{ "name": "Specific Change", "analysis": "Why this helps", "sql": "Full SQL", "indexes": ["CREATE INDEX ..."], "optimization_type": "type" }} ] }}
-3. Each candidate should have EXACTLY ONE change from the original:
+{json_rules}
+5. Each candidate should have EXACTLY ONE change from the original:
    - Either ONE new index (no SQL changes)
    - Or ONE SQL rewrite (no new indexes)
-4. This isolates the impact of each optimization
+6. This isolates the impact of each optimization
 
 Generate 3 candidates, each testing ONE specific optimization.
 "#,
         schema_context = schema_context,
+        json_rules = JSON_OUTPUT_RULES,
     );
 
     let user_content = format!(
@@ -297,46 +338,7 @@ Generate 3 isolated optimizations:
         plan_analysis = plan_analysis,
     );
 
-    let request = CreateChatCompletionRequestArgs::default()
-        .messages(vec![
-            ChatCompletionRequestMessage::System(
-                ChatCompletionRequestSystemMessageArgs::default()
-                    .content(system_prompt)
-                    .build()?,
-            ),
-            ChatCompletionRequestMessage::User(
-                ChatCompletionRequestUserMessageArgs::default()
-                    .content(user_content)
-                    .build()?,
-            ),
-        ])
-        .response_format(ChatCompletionResponseFormat {
-            r#type: ChatCompletionResponseFormatType::JsonObject,
-        })
-        .temperature(0.2)
-        .build()?;
-
-    let response = ctx
-        .llm_client
-        .chat()
-        .create(request)
-        .await
-        .context("LLM API Error")?;
-
-    let content = response
-        .choices
-        .first()
-        .context("No response from LLM")?
-        .message
-        .content
-        .clone()
-        .unwrap_or_default();
-
-    let clean = extract_json(&content)?;
-    let proposal: LlmProposal = serde_json::from_str(&clean)
-        .map_err(|e| anyhow!("JSON Parse Error: {}. Raw: {}", e, content))?;
-
-    Ok(proposal.candidates)
+    send_llm_request(&ctx.llm_client, system_prompt, user_content).await
 }
 
 /// Combine successful optimizations
@@ -352,16 +354,19 @@ pub async fn generate_combined_candidates(
 
     let schema_context = schema.to_llm_context();
 
-    let mut successful_summary = String::new();
-    for att in successful_attempts.iter().take(5) {
-        successful_summary.push_str(&format!(
-            "- {}: {:.1}% improvement\n  Indexes: {:?}\n  SQL changes: {}\n",
-            att.name,
-            att.improvement_pct.unwrap_or(0.0),
-            att.indexes,
-            if att.sql != original_sql { "Yes" } else { "No" }
-        ));
-    }
+    let successful_summary: String = successful_attempts
+        .iter()
+        .take(5)
+        .map(|att| {
+            format!(
+                "- {}: {:.1}% improvement\n  Indexes: {:?}\n  SQL changes: {}\n",
+                att.name,
+                att.improvement_pct.unwrap_or(0.0),
+                att.indexes,
+                if att.sql != original_sql { "Yes" } else { "No" }
+            )
+        })
+        .collect();
 
     let system_prompt = format!(
         r#"You are a PostgreSQL Performance Expert.
@@ -370,12 +375,12 @@ pub async fn generate_combined_candidates(
 
 TASK: Combine the most successful optimizations into unified solutions.
 
-RULES:
-1. OUTPUT JSON ONLY
-2. Combine indexes and SQL changes that worked well together
-3. Each combined solution should include ALL beneficial changes
+{json_rules}
+5. Combine indexes and SQL changes that worked well together
+6. Each combined solution should include ALL beneficial changes
 "#,
         schema_context = schema_context,
+        json_rules = JSON_OUTPUT_RULES,
     );
 
     let user_content = format!(
@@ -393,44 +398,5 @@ Combine compatible optimizations into 1-2 unified solutions that apply multiple 
         successful = successful_summary,
     );
 
-    let request = CreateChatCompletionRequestArgs::default()
-        .messages(vec![
-            ChatCompletionRequestMessage::System(
-                ChatCompletionRequestSystemMessageArgs::default()
-                    .content(system_prompt)
-                    .build()?,
-            ),
-            ChatCompletionRequestMessage::User(
-                ChatCompletionRequestUserMessageArgs::default()
-                    .content(user_content)
-                    .build()?,
-            ),
-        ])
-        .response_format(ChatCompletionResponseFormat {
-            r#type: ChatCompletionResponseFormatType::JsonObject,
-        })
-        .temperature(0.2)
-        .build()?;
-
-    let response = ctx
-        .llm_client
-        .chat()
-        .create(request)
-        .await
-        .context("LLM API Error")?;
-
-    let content = response
-        .choices
-        .first()
-        .context("No response from LLM")?
-        .message
-        .content
-        .clone()
-        .unwrap_or_default();
-
-    let clean = extract_json(&content)?;
-    let proposal: LlmProposal = serde_json::from_str(&clean)
-        .map_err(|e| anyhow!("JSON Parse Error: {}. Raw: {}", e, content))?;
-
-    Ok(proposal.candidates)
+    send_llm_request(&ctx.llm_client, system_prompt, user_content).await
 }

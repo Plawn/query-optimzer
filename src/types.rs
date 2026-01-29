@@ -10,7 +10,7 @@ use crate::config::AppConfig;
 
 // --- Schema Types ---
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ColumnStats {
     pub column_name: String,
     pub data_type: String,
@@ -21,7 +21,7 @@ pub struct ColumnStats {
     pub correlation: Option<f64>, // physical vs logical ordering correlation
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexStats {
     pub index_name: String,
     pub index_def: String,
@@ -31,7 +31,7 @@ pub struct IndexStats {
     pub size_bytes: i64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ForeignKey {
     pub constraint_name: String,
     pub column_name: String,
@@ -39,14 +39,14 @@ pub struct ForeignKey {
     pub foreign_column: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TableConstraint {
     pub constraint_name: String,
     pub constraint_type: String, // PRIMARY KEY, UNIQUE, CHECK
     pub definition: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TableSchema {
     pub table_name: String,
     pub row_estimate: i64,
@@ -57,7 +57,7 @@ pub struct TableSchema {
     pub constraints: Vec<TableConstraint>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EnrichedSchema {
     pub tables: Vec<TableSchema>,
 }
@@ -136,7 +136,7 @@ impl EnrichedSchema {
 
 // --- EXPLAIN Parsing Types ---
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum PlanNodeType {
     SeqScan,
     IndexScan,
@@ -193,7 +193,7 @@ impl PlanNodeType {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlanNode {
     pub node_type: PlanNodeType,
     pub table_name: Option<String>,
@@ -211,7 +211,7 @@ pub struct PlanNode {
     pub depth: usize,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParsedPlan {
     pub nodes: Vec<PlanNode>,
     pub total_cost: f64,
@@ -279,7 +279,7 @@ pub struct ProblemDiagnosis {
 
 // --- Optimization Tracking ---
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum OptimizationType {
     AddIndex,
     AddCoveringIndex,
@@ -294,7 +294,7 @@ pub enum OptimizationType {
     Other(String),
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OptimizationAttempt {
     pub optimization_type: OptimizationType,
     pub description: String,
@@ -302,7 +302,7 @@ pub struct OptimizationAttempt {
     pub success: bool,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct OptimizationHistory {
     pub attempts: Vec<OptimizationAttempt>,
     pub successful_types: HashMap<OptimizationType, Vec<f64>>, // type -> improvements
@@ -371,7 +371,7 @@ impl OptimizationHistory {
 
 // --- Strategy Adjustment ---
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum OptimizationPhase {
     IndexFocused,      // Start with index optimizations
     QueryRewrite,      // Move to query restructuring
@@ -379,7 +379,7 @@ pub enum OptimizationPhase {
     Aggressive,        // Try more exotic optimizations
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OptimizationStrategy {
     pub phase: OptimizationPhase,
     pub rounds_in_phase: usize,
@@ -446,7 +446,7 @@ impl OptimizationStrategy {
 
 // --- Original Types ---
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct BenchmarkMetrics {
     pub average_time_ms: f64,
     pub min_time_ms: f64,
@@ -456,7 +456,7 @@ pub struct BenchmarkMetrics {
     pub rows_returned: i64,
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub enum FailureReason {
     None,
     Syntax(String),
@@ -479,7 +479,7 @@ impl std::fmt::Display for FailureReason {
     }
 }
 
-#[derive(Debug, Serialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct CandidateResult {
     pub id: usize,
     pub name: String,

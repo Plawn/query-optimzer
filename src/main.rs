@@ -1,12 +1,20 @@
+//! SQL Optimizer CLI
+//!
+//! This is the command-line interface for the SQL optimizer library.
+
 use anyhow::Result;
+use async_openai::config::AzureConfig;
+use async_openai::Client;
 use dotenv::dotenv;
+use sqlx::postgres::PgPoolOptions;
+use std::env;
 use std::sync::Arc;
 use tracing::info;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 use sql_optimizer::{
-    get_enriched_schema, load_config, print_summary, run_baseline, run_optimization_loop,
-    test_parameter_variations, AppContext, ReportGenerator,
+    load_config, print_summary, ConsoleProgress, InMemorySessionStore, OptimizationEngine,
+    ProgressCallback,
 };
 
 /// Initialize the tracing/logging subsystem.
@@ -15,6 +23,17 @@ fn init_logging() {
         .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .with(tracing_subscriber::fmt::layer().compact())
         .init();
+}
+
+/// Create the Azure OpenAI client from environment variables.
+fn create_llm_client() -> Result<Client<AzureConfig>> {
+    let azure_config = AzureConfig::new()
+        .with_api_base(env::var("AZURE_OPENAI_ENDPOINT").expect("AZURE_OPENAI_ENDPOINT not set"))
+        .with_api_version("2024-02-15-preview")
+        .with_deployment_id(env::var("AZURE_DEPLOYMENT_ID").expect("AZURE_DEPLOYMENT_ID not set"))
+        .with_api_key(env::var("AZURE_OPENAI_API_KEY").expect("AZURE_OPENAI_API_KEY not set"));
+
+    Ok(Client::with_config(azure_config))
 }
 
 #[tokio::main]
@@ -26,37 +45,33 @@ async fn main() -> Result<()> {
     info!("Starting SQL Optimizer");
     info!("Query: {:.80}...", config.query);
 
-    let ctx = Arc::new(AppContext::new(config).await?);
+    let pool = PgPoolOptions::new()
+        .max_connections(5)
+        .connect(&config.database_url)
+        .await?;
 
-    // Collect enriched schema
-    info!("Collecting schema information...");
-    let schema = get_enriched_schema(&ctx.pool, &ctx.config.query).await?;
-    info!("Found {} relevant tables", schema.tables.len());
+    let llm_client = create_llm_client()?;
+    let store = InMemorySessionStore::new();
+    let engine = OptimizationEngine::new(store, pool, llm_client);
 
-    let mut report = ReportGenerator::new(schema.to_llm_context());
+    let progress: Arc<dyn ProgressCallback> = Arc::new(ConsoleProgress);
+    let session_id = engine.start(config, Some(progress.clone())).await?;
 
-    // Run baseline
-    let (baseline_result, baseline_targets) = run_baseline(&ctx).await?;
-    let baseline_time = baseline_result.metrics.as_ref().unwrap().average_time_ms;
-    report.set_baseline(baseline_result.clone());
+    info!("Session started: {}", session_id);
 
-    // Run optimization loop
-    let best_result = run_optimization_loop(
-        &ctx,
-        &schema,
-        baseline_result,
-        baseline_targets,
-        &mut report,
-    )
-    .await?;
+    let result = engine
+        .run_to_completion(&session_id, Some(progress), None)
+        .await?;
 
-    // Test parameter variations
-    test_parameter_variations(&ctx, &best_result).await;
-
-    // Generate report and print summary
+    // Generate and save the report
     info!("Generating report...");
-    report.generate_markdown()?;
-    print_summary(baseline_time, &best_result);
+    let report_content = engine.generate_report(&session_id).await?;
+    std::fs::write("optimization_report.md", &report_content)?;
+
+    print_summary(
+        result.baseline.metrics.as_ref().unwrap().average_time_ms,
+        &result.best,
+    );
 
     Ok(())
 }

@@ -162,195 +162,253 @@ pub fn parse_explain_text(explain_output: &str) -> ParsedPlan {
     }
 }
 
-/// Diagnose problems from a parsed plan
-pub fn diagnose_problems(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
+/// Check for sequential scans on large tables
+fn diagnose_seq_scans(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     let mut problems = Vec::new();
 
-    // Check for sequential scans on large tables
     for (idx, node) in plan.nodes.iter().enumerate() {
-        if node.node_type == PlanNodeType::SeqScan && node.actual_rows > 1000 {
-            let severity = (node.actual_time_ms * node.loops as f64) / plan.total_time_ms.max(1.0);
-            if severity > 0.1 {
-                let table_name = node.table_name.as_deref().unwrap_or("unknown");
+        if node.node_type != PlanNodeType::SeqScan || node.actual_rows <= 1000 {
+            continue;
+        }
 
-                // Try to find the join condition that involves this table
-                // Look at parent nodes (lower index with lower depth) for join conditions
-                let mut suggested_column: Option<String> = None;
-                let mut join_context = String::new();
+        let severity = (node.actual_time_ms * node.loops as f64) / plan.total_time_ms.max(1.0);
+        if severity <= 0.1 {
+            continue;
+        }
 
-                // Find alias used for this table by looking at the node text
-                // Also check parent Hash Join / Merge Join nodes
-                for parent_idx in (0..idx).rev() {
-                    let parent = &plan.nodes[parent_idx];
-                    if parent.depth < node.depth {
-                        if let Some(ref cond) = parent.join_condition {
-                            join_context = format!(" (Join condition: {})", cond);
-                            // Try to extract column for this table
-                            let cond_clean = cond.trim_matches(|c| c == '(' || c == ')');
-                            if let Some((left, right)) = cond_clean.split_once('=') {
-                                for part in [left.trim(), right.trim()] {
-                                    // Check if this part references our table (by alias or name)
-                                    if part.contains('.') {
-                                        let parts: Vec<&str> = part.split('.').collect();
-                                        if parts.len() == 2 {
-                                            // Heuristic: if alias matches first 3 chars of table name
-                                            let alias = parts[0].to_lowercase();
-                                            let col = parts[1];
-                                            let table_lower = table_name.to_lowercase();
-                                            if table_lower.starts_with(&alias) || alias.starts_with(&table_lower[..table_lower.len().min(3)]) {
-                                                suggested_column = Some(col.to_string());
-                                            }
-                                        }
+        let table_name = node.table_name.as_deref().unwrap_or("unknown");
+        let mut suggested_column: Option<String> = None;
+        let mut join_context = String::new();
+
+        // Find parent join condition
+        for parent_idx in (0..idx).rev() {
+            let parent = &plan.nodes[parent_idx];
+            if parent.depth < node.depth {
+                if let Some(ref cond) = parent.join_condition {
+                    join_context = format!(" (Join condition: {})", cond);
+                    let cond_clean = cond.trim_matches(|c| c == '(' || c == ')');
+                    if let Some((left, right)) = cond_clean.split_once('=') {
+                        for part in [left.trim(), right.trim()] {
+                            if part.contains('.') {
+                                let parts: Vec<&str> = part.split('.').collect();
+                                if parts.len() == 2 {
+                                    let alias = parts[0].to_lowercase();
+                                    let col = parts[1];
+                                    let table_lower = table_name.to_lowercase();
+                                    if table_lower.starts_with(&alias)
+                                        || alias.starts_with(&table_lower[..table_lower.len().min(3)])
+                                    {
+                                        suggested_column = Some(col.to_string());
                                     }
                                 }
                             }
                         }
-                        break; // Only check immediate parent with join condition
                     }
                 }
+                break;
+            }
+        }
 
-                let suggestion = if let Some(ref col) = suggested_column {
-                    format!("CREATE INDEX idx_{table}_{col} ON {table}({col})",
-                            table = table_name, col = col)
-                } else if let Some(ref filter) = node.filter {
-                    format!("Add an index on the filter column: {}", filter)
-                } else {
-                    "Add an index on the joined column".to_string()
-                };
+        let suggestion = if let Some(ref col) = suggested_column {
+            format!("CREATE INDEX idx_{table}_{col} ON {table}({col})", table = table_name, col = col)
+        } else if let Some(ref filter) = node.filter {
+            format!("Add an index on the filter column: {}", filter)
+        } else {
+            "Add an index on the joined column".to_string()
+        };
 
+        problems.push(ProblemDiagnosis {
+            category: OptimizationCategory::MissingIndex,
+            severity,
+            description: format!(
+                "Sequential scan on '{}' reading {} rows ({}% of query time){}",
+                table_name,
+                node.actual_rows,
+                (severity * 100.0) as i32,
+                join_context
+            ),
+            affected_tables: node.table_name.iter().cloned().collect(),
+            suggested_approach: suggestion,
+        });
+    }
+
+    problems
+}
+
+/// Check for high filter ratios (index not selective enough)
+fn diagnose_high_filter_ratios(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
+    let mut problems = Vec::new();
+
+    for node in &plan.nodes {
+        let Some(removed) = node.rows_removed_by_filter else { continue };
+        let total = node.actual_rows + removed;
+        if total == 0 {
+            continue;
+        }
+
+        let filter_ratio = removed as f64 / total as f64;
+        if filter_ratio > 0.5 && removed > 100 {
+            let severity = (node.actual_time_ms * node.loops as f64) / plan.total_time_ms.max(1.0);
+            problems.push(ProblemDiagnosis {
+                category: OptimizationCategory::HighFilterRatio,
+                severity,
+                description: format!(
+                    "Filter removed {:.1}% of rows ({} rows) on '{}'",
+                    filter_ratio * 100.0,
+                    removed,
+                    node.table_name.as_deref().unwrap_or("unknown")
+                ),
+                affected_tables: node.table_name.iter().cloned().collect(),
+                suggested_approach: "Consider a more selective index or partial index".to_string(),
+            });
+        }
+    }
+
+    problems
+}
+
+/// Check for nested loops with many iterations
+fn diagnose_nested_loops(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
+    let mut problems = Vec::new();
+
+    for node in &plan.nodes {
+        if node.node_type != PlanNodeType::NestedLoop || node.loops <= 100 {
+            continue;
+        }
+
+        let inner_time: f64 = plan.nodes.iter()
+            .filter(|n| n.depth > node.depth)
+            .map(|n| n.actual_time_ms * n.loops as f64)
+            .sum();
+
+        if inner_time > plan.total_time_ms * 0.3 {
+            problems.push(ProblemDiagnosis {
+                category: OptimizationCategory::NestedLoopOnLargeSet,
+                severity: inner_time / plan.total_time_ms.max(1.0),
+                description: format!(
+                    "Nested loop with {} iterations consuming significant time",
+                    node.loops
+                ),
+                affected_tables: vec![],
+                suggested_approach: "Consider hash join or add index to enable index nested loop".to_string(),
+            });
+        }
+    }
+
+    problems
+}
+
+/// Check for expensive sorts
+fn diagnose_expensive_sorts(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
+    let mut problems = Vec::new();
+
+    for node in &plan.nodes {
+        if node.node_type != PlanNodeType::Sort {
+            continue;
+        }
+
+        let sort_time = node.actual_time_ms * node.loops as f64;
+        if sort_time > plan.total_time_ms * 0.2 {
+            problems.push(ProblemDiagnosis {
+                category: OptimizationCategory::ExpensiveSort,
+                severity: sort_time / plan.total_time_ms.max(1.0),
+                description: format!(
+                    "Sort operation taking {:.1}ms ({:.1}% of query time)",
+                    sort_time,
+                    (sort_time / plan.total_time_ms.max(1.0)) * 100.0
+                ),
+                affected_tables: vec![],
+                suggested_approach: "Add index matching ORDER BY columns".to_string(),
+            });
+        }
+    }
+
+    problems
+}
+
+/// Check for expensive aggregations
+fn diagnose_aggregations(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
+    let mut problems = Vec::new();
+
+    for node in &plan.nodes {
+        if !matches!(node.node_type, PlanNodeType::HashAggregate | PlanNodeType::GroupAggregate) {
+            continue;
+        }
+
+        let agg_time = node.actual_time_ms * node.loops as f64;
+        if agg_time > plan.total_time_ms * 0.3 && node.actual_rows > 10000 {
+            problems.push(ProblemDiagnosis {
+                category: OptimizationCategory::SuboptimalAggregation,
+                severity: agg_time / plan.total_time_ms.max(1.0),
+                description: format!(
+                    "Aggregation producing {} groups taking {:.1}ms",
+                    node.actual_rows, agg_time
+                ),
+                affected_tables: vec![],
+                suggested_approach: "Consider pre-aggregation or index on GROUP BY columns".to_string(),
+            });
+        }
+    }
+
+    problems
+}
+
+/// Check for ineffective index usage
+fn diagnose_ineffective_indexes(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
+    let mut problems = Vec::new();
+
+    for node in &plan.nodes {
+        if !matches!(node.node_type, PlanNodeType::IndexScan | PlanNodeType::BitmapHeapScan) {
+            continue;
+        }
+
+        if let Some(removed) = node.rows_removed_by_filter {
+            if removed > node.actual_rows * 2 {
                 problems.push(ProblemDiagnosis {
-                    category: OptimizationCategory::MissingIndex,
-                    severity,
+                    category: OptimizationCategory::IneffectiveIndex,
+                    severity: 0.5,
                     description: format!(
-                        "Sequential scan on '{}' reading {} rows ({}% of query time){}",
-                        table_name,
-                        node.actual_rows,
-                        (severity * 100.0) as i32,
-                        join_context
+                        "Index on '{}' not selective enough - {} rows filtered after index scan",
+                        node.table_name.as_deref().unwrap_or("unknown"),
+                        removed
                     ),
                     affected_tables: node.table_name.iter().cloned().collect(),
-                    suggested_approach: suggestion,
+                    suggested_approach: "Use a more selective composite index or partial index".to_string(),
                 });
             }
         }
+    }
 
-        // Check for high filter ratios (index not selective enough)
-        if let Some(removed) = node.rows_removed_by_filter {
-            let total = node.actual_rows + removed;
-            if total > 0 {
-                let filter_ratio = removed as f64 / total as f64;
-                if filter_ratio > 0.5 && removed > 100 {
-                    let severity = (node.actual_time_ms * node.loops as f64) / plan.total_time_ms.max(1.0);
-                    problems.push(ProblemDiagnosis {
-                        category: OptimizationCategory::HighFilterRatio,
-                        severity,
-                        description: format!(
-                            "Filter removed {:.1}% of rows ({} rows) on '{}'",
-                            filter_ratio * 100.0,
-                            removed,
-                            node.table_name.as_deref().unwrap_or("unknown")
-                        ),
-                        affected_tables: node.table_name.iter().cloned().collect(),
-                        suggested_approach: "Consider a more selective index or partial index".to_string(),
-                    });
-                }
-            }
+    problems
+}
+
+/// Check for bad join order
+fn diagnose_bad_join_order(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
+    let mut problems = Vec::new();
+
+    for node in &plan.nodes {
+        if node.node_type == PlanNodeType::NestedLoop && node.actual_rows > 0 && node.loops > 1000 {
+            problems.push(ProblemDiagnosis {
+                category: OptimizationCategory::BadJoinOrder,
+                severity: 0.6,
+                description: format!(
+                    "Nested loop with {} iterations suggests suboptimal join order",
+                    node.loops
+                ),
+                affected_tables: vec![],
+                suggested_approach: "Consider rewriting JOIN order or adding index to enable hash join".to_string(),
+            });
         }
+    }
 
-        // Check for nested loops with many iterations
-        if node.node_type == PlanNodeType::NestedLoop && node.loops > 100 {
-            let inner_time = plan.nodes.iter()
-                .filter(|n| n.depth > node.depth)
-                .map(|n| n.actual_time_ms * n.loops as f64)
-                .sum::<f64>();
+    problems
+}
 
-            if inner_time > plan.total_time_ms * 0.3 {
-                problems.push(ProblemDiagnosis {
-                    category: OptimizationCategory::NestedLoopOnLargeSet,
-                    severity: inner_time / plan.total_time_ms.max(1.0),
-                    description: format!(
-                        "Nested loop with {} iterations consuming significant time",
-                        node.loops
-                    ),
-                    affected_tables: vec![],
-                    suggested_approach: "Consider hash join or add index to enable index nested loop".to_string(),
-                });
-            }
-        }
+/// Check for too many rows being processed
+fn diagnose_too_many_rows(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
+    let mut problems = Vec::new();
 
-        // Check for expensive sorts
-        if node.node_type == PlanNodeType::Sort {
-            let sort_time = node.actual_time_ms * node.loops as f64;
-            if sort_time > plan.total_time_ms * 0.2 {
-                problems.push(ProblemDiagnosis {
-                    category: OptimizationCategory::ExpensiveSort,
-                    severity: sort_time / plan.total_time_ms.max(1.0),
-                    description: format!(
-                        "Sort operation taking {:.1}ms ({:.1}% of query time)",
-                        sort_time,
-                        (sort_time / plan.total_time_ms.max(1.0)) * 100.0
-                    ),
-                    affected_tables: vec![],
-                    suggested_approach: "Add index matching ORDER BY columns".to_string(),
-                });
-            }
-        }
-
-        // Check for hash aggregations with many groups
-        if matches!(node.node_type, PlanNodeType::HashAggregate | PlanNodeType::GroupAggregate) {
-            let agg_time = node.actual_time_ms * node.loops as f64;
-            if agg_time > plan.total_time_ms * 0.3 && node.actual_rows > 10000 {
-                problems.push(ProblemDiagnosis {
-                    category: OptimizationCategory::SuboptimalAggregation,
-                    severity: agg_time / plan.total_time_ms.max(1.0),
-                    description: format!(
-                        "Aggregation producing {} groups taking {:.1}ms",
-                        node.actual_rows,
-                        agg_time
-                    ),
-                    affected_tables: vec![],
-                    suggested_approach: "Consider pre-aggregation or index on GROUP BY columns".to_string(),
-                });
-            }
-        }
-
-        // Check for ineffective index usage (index scan but many rows filtered after)
-        if matches!(node.node_type, PlanNodeType::IndexScan | PlanNodeType::BitmapHeapScan) {
-            if let Some(removed) = node.rows_removed_by_filter {
-                if removed > node.actual_rows * 2 {
-                    problems.push(ProblemDiagnosis {
-                        category: OptimizationCategory::IneffectiveIndex,
-                        severity: 0.5,
-                        description: format!(
-                            "Index on '{}' not selective enough - {} rows filtered after index scan",
-                            node.table_name.as_deref().unwrap_or("unknown"),
-                            removed
-                        ),
-                        affected_tables: node.table_name.iter().cloned().collect(),
-                        suggested_approach: "Use a more selective composite index or partial index".to_string(),
-                    });
-                }
-            }
-        }
-
-        // Check for bad join order (small table driving large table in nested loop)
-        if node.node_type == PlanNodeType::NestedLoop && node.actual_rows > 0 {
-            // Heuristic: if we're doing many loops on a large result, join order might be wrong
-            if node.loops > 1000 {
-                problems.push(ProblemDiagnosis {
-                    category: OptimizationCategory::BadJoinOrder,
-                    severity: 0.6,
-                    description: format!(
-                        "Nested loop with {} iterations suggests suboptimal join order",
-                        node.loops
-                    ),
-                    affected_tables: vec![],
-                    suggested_approach: "Consider rewriting JOIN order or adding index to enable hash join".to_string(),
-                });
-            }
-        }
-
-        // Check for too many rows being processed
+    for node in &plan.nodes {
         if node.actual_rows > 100000 && node.depth == 0 {
             problems.push(ProblemDiagnosis {
                 category: OptimizationCategory::TooManyRows,
@@ -365,12 +423,16 @@ pub fn diagnose_problems(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
         }
     }
 
-    // Check for missing statistics (estimated vs actual rows way off)
+    problems
+}
+
+/// Check for missing statistics (estimated vs actual rows way off)
+fn diagnose_missing_statistics(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     for node in &plan.nodes {
         if node.estimated_rows > 0.0 && node.actual_rows > 0 {
             let ratio = (node.actual_rows as f64) / node.estimated_rows;
             if ratio > 10.0 || ratio < 0.1 {
-                problems.push(ProblemDiagnosis {
+                return vec![ProblemDiagnosis {
                     category: OptimizationCategory::MissingStatistics,
                     severity: 0.3,
                     description: format!(
@@ -379,11 +441,26 @@ pub fn diagnose_problems(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
                     ),
                     affected_tables: node.table_name.iter().cloned().collect(),
                     suggested_approach: "Run ANALYZE on affected tables to update statistics".to_string(),
-                });
-                break; // Only report once
+                }];
             }
         }
     }
+    vec![]
+}
+
+/// Diagnose problems from a parsed plan
+pub fn diagnose_problems(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
+    let mut problems = Vec::new();
+
+    problems.extend(diagnose_seq_scans(plan));
+    problems.extend(diagnose_high_filter_ratios(plan));
+    problems.extend(diagnose_nested_loops(plan));
+    problems.extend(diagnose_expensive_sorts(plan));
+    problems.extend(diagnose_aggregations(plan));
+    problems.extend(diagnose_ineffective_indexes(plan));
+    problems.extend(diagnose_bad_join_order(plan));
+    problems.extend(diagnose_too_many_rows(plan));
+    problems.extend(diagnose_missing_statistics(plan));
 
     // If no specific problems found but query is slow, add generic diagnosis
     if problems.is_empty() && plan.total_time_ms > 100.0 {

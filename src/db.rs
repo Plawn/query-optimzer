@@ -7,6 +7,79 @@ use crate::types::{
 };
 use crate::utils::extract_tables_from_sql;
 
+// =============================================================================
+// SQL Query Constants
+// =============================================================================
+
+const TABLE_INFO_SQL: &str = r#"
+SELECT
+    c.reltuples::bigint as row_estimate,
+    pg_total_relation_size(c.oid) as total_size_bytes
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relname = $1 AND n.nspname = 'public'
+"#;
+
+const COLUMN_STATS_SQL: &str = r#"
+SELECT
+    c.column_name,
+    c.data_type,
+    c.is_nullable = 'YES' as is_nullable,
+    COALESCE(s.null_frac, 0) as null_fraction,
+    COALESCE(s.n_distinct, 0) as n_distinct,
+    s.most_common_vals::text as most_common_vals,
+    s.correlation
+FROM information_schema.columns c
+LEFT JOIN pg_stats s ON s.tablename = c.table_name
+    AND s.attname = c.column_name
+    AND s.schemaname = 'public'
+WHERE c.table_name = $1 AND c.table_schema = 'public'
+ORDER BY c.ordinal_position
+"#;
+
+const INDEX_STATS_SQL: &str = r#"
+SELECT
+    i.indexrelname as index_name,
+    pg_get_indexdef(i.indexrelid) as index_def,
+    COALESCE(i.idx_scan, 0) as idx_scan,
+    COALESCE(i.idx_tup_read, 0) as idx_tup_read,
+    COALESCE(i.idx_tup_fetch, 0) as idx_tup_fetch,
+    pg_relation_size(i.indexrelid) as size_bytes
+FROM pg_stat_user_indexes i
+WHERE i.relname = $1 AND i.schemaname = 'public'
+ORDER BY i.idx_scan DESC
+"#;
+
+const FOREIGN_KEYS_SQL: &str = r#"
+SELECT
+    tc.constraint_name,
+    kcu.column_name,
+    ccu.table_name AS foreign_table,
+    ccu.column_name AS foreign_column
+FROM information_schema.table_constraints AS tc
+JOIN information_schema.key_column_usage AS kcu
+    ON tc.constraint_name = kcu.constraint_name
+    AND tc.table_schema = kcu.table_schema
+JOIN information_schema.constraint_column_usage AS ccu
+    ON ccu.constraint_name = tc.constraint_name
+    AND ccu.table_schema = tc.table_schema
+WHERE tc.constraint_type = 'FOREIGN KEY'
+    AND tc.table_name = $1
+    AND tc.table_schema = 'public'
+"#;
+
+const CONSTRAINTS_SQL: &str = r#"
+SELECT
+    tc.constraint_name,
+    tc.constraint_type,
+    pg_get_constraintdef(pgc.oid) as definition
+FROM information_schema.table_constraints tc
+JOIN pg_constraint pgc ON pgc.conname = tc.constraint_name
+WHERE tc.table_name = $1
+    AND tc.table_schema = 'public'
+    AND tc.constraint_type IN ('PRIMARY KEY', 'UNIQUE', 'CHECK')
+"#;
+
 /// Collects enriched schema information including column statistics, index usage, foreign keys, and constraints
 pub async fn get_enriched_schema(pool: &PgPool, query: &str) -> Result<EnrichedSchema> {
     let relevant_tables = extract_tables_from_sql(query);
@@ -34,20 +107,10 @@ pub async fn get_enriched_schema(pool: &PgPool, query: &str) -> Result<EnrichedS
 }
 
 async fn get_table_schema(pool: &PgPool, table_name: &str) -> Result<Option<TableSchema>> {
-    // Get basic table info
-    let table_info = sqlx::query(
-        r#"
-        SELECT
-            c.reltuples::bigint as row_estimate,
-            pg_total_relation_size(c.oid) as total_size_bytes
-        FROM pg_class c
-        JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE c.relname = $1 AND n.nspname = 'public'
-        "#,
-    )
-    .bind(table_name)
-    .fetch_optional(pool)
-    .await?;
+    let table_info = sqlx::query(TABLE_INFO_SQL)
+        .bind(table_name)
+        .fetch_optional(pool)
+        .await?;
 
     let Some(info) = table_info else {
         return Ok(None);
@@ -80,27 +143,10 @@ async fn get_table_schema(pool: &PgPool, table_name: &str) -> Result<Option<Tabl
 }
 
 async fn get_column_stats(pool: &PgPool, table_name: &str) -> Result<Vec<ColumnStats>> {
-    let rows = sqlx::query(
-        r#"
-        SELECT
-            c.column_name,
-            c.data_type,
-            c.is_nullable = 'YES' as is_nullable,
-            COALESCE(s.null_frac, 0) as null_fraction,
-            COALESCE(s.n_distinct, 0) as n_distinct,
-            s.most_common_vals::text as most_common_vals,
-            s.correlation
-        FROM information_schema.columns c
-        LEFT JOIN pg_stats s ON s.tablename = c.table_name
-            AND s.attname = c.column_name
-            AND s.schemaname = 'public'
-        WHERE c.table_name = $1 AND c.table_schema = 'public'
-        ORDER BY c.ordinal_position
-        "#,
-    )
-    .bind(table_name)
-    .fetch_all(pool)
-    .await?;
+    let rows = sqlx::query(COLUMN_STATS_SQL)
+        .bind(table_name)
+        .fetch_all(pool)
+        .await?;
 
     let columns = rows
         .iter()
@@ -119,23 +165,10 @@ async fn get_column_stats(pool: &PgPool, table_name: &str) -> Result<Vec<ColumnS
 }
 
 async fn get_index_stats(pool: &PgPool, table_name: &str) -> Result<Vec<IndexStats>> {
-    let rows = sqlx::query(
-        r#"
-        SELECT
-            i.indexrelname as index_name,
-            pg_get_indexdef(i.indexrelid) as index_def,
-            COALESCE(i.idx_scan, 0) as idx_scan,
-            COALESCE(i.idx_tup_read, 0) as idx_tup_read,
-            COALESCE(i.idx_tup_fetch, 0) as idx_tup_fetch,
-            pg_relation_size(i.indexrelid) as size_bytes
-        FROM pg_stat_user_indexes i
-        WHERE i.relname = $1 AND i.schemaname = 'public'
-        ORDER BY i.idx_scan DESC
-        "#,
-    )
-    .bind(table_name)
-    .fetch_all(pool)
-    .await?;
+    let rows = sqlx::query(INDEX_STATS_SQL)
+        .bind(table_name)
+        .fetch_all(pool)
+        .await?;
 
     let indexes = rows
         .iter()
@@ -153,28 +186,10 @@ async fn get_index_stats(pool: &PgPool, table_name: &str) -> Result<Vec<IndexSta
 }
 
 async fn get_foreign_keys(pool: &PgPool, table_name: &str) -> Result<Vec<ForeignKey>> {
-    let rows = sqlx::query(
-        r#"
-        SELECT
-            tc.constraint_name,
-            kcu.column_name,
-            ccu.table_name AS foreign_table,
-            ccu.column_name AS foreign_column
-        FROM information_schema.table_constraints AS tc
-        JOIN information_schema.key_column_usage AS kcu
-            ON tc.constraint_name = kcu.constraint_name
-            AND tc.table_schema = kcu.table_schema
-        JOIN information_schema.constraint_column_usage AS ccu
-            ON ccu.constraint_name = tc.constraint_name
-            AND ccu.table_schema = tc.table_schema
-        WHERE tc.constraint_type = 'FOREIGN KEY'
-            AND tc.table_name = $1
-            AND tc.table_schema = 'public'
-        "#,
-    )
-    .bind(table_name)
-    .fetch_all(pool)
-    .await?;
+    let rows = sqlx::query(FOREIGN_KEYS_SQL)
+        .bind(table_name)
+        .fetch_all(pool)
+        .await?;
 
     let fks = rows
         .iter()
@@ -190,22 +205,10 @@ async fn get_foreign_keys(pool: &PgPool, table_name: &str) -> Result<Vec<Foreign
 }
 
 async fn get_constraints(pool: &PgPool, table_name: &str) -> Result<Vec<TableConstraint>> {
-    let rows = sqlx::query(
-        r#"
-        SELECT
-            tc.constraint_name,
-            tc.constraint_type,
-            pg_get_constraintdef(pgc.oid) as definition
-        FROM information_schema.table_constraints tc
-        JOIN pg_constraint pgc ON pgc.conname = tc.constraint_name
-        WHERE tc.table_name = $1
-            AND tc.table_schema = 'public'
-            AND tc.constraint_type IN ('PRIMARY KEY', 'UNIQUE', 'CHECK')
-        "#,
-    )
-    .bind(table_name)
-    .fetch_all(pool)
-    .await?;
+    let rows = sqlx::query(CONSTRAINTS_SQL)
+        .bind(table_name)
+        .fetch_all(pool)
+        .await?;
 
     let constraints = rows
         .iter()

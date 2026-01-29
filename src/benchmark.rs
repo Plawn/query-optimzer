@@ -12,6 +12,17 @@ use crate::types::{
 };
 use crate::utils::clean_sql;
 
+/// Categorize a database error into the appropriate FailureReason
+fn categorize_db_error(err: &str) -> FailureReason {
+    if err.contains("syntax") {
+        FailureReason::Syntax(err.to_string())
+    } else if err.contains("timeout") || err.contains("canceling statement") {
+        FailureReason::Timeout
+    } else {
+        FailureReason::Runtime(err.to_string())
+    }
+}
+
 // Pre-compiled regex for extracting table name from index definition
 static TABLE_FROM_INDEX: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)ON\s+([a-zA-Z0-9_.\x22]+)").unwrap()
@@ -113,14 +124,7 @@ pub async fn benchmark_candidate(
     let (cnt, hash) = match get_checksum(&mut tx, &clean_sql_str).await {
         Ok(v) => v,
         Err(e) => {
-            let err_str = e.to_string();
-            res.failure_reason = if err_str.contains("syntax") {
-                FailureReason::Syntax(err_str)
-            } else if err_str.contains("timeout") || err_str.contains("canceling statement") {
-                FailureReason::Timeout
-            } else {
-                FailureReason::Runtime(err_str)
-            };
+            res.failure_reason = categorize_db_error(&e.to_string());
             let _ = tx.rollback().await;
             return Ok(res);
         }
@@ -159,12 +163,7 @@ pub async fn benchmark_candidate(
                 durations.push(t0.elapsed().as_secs_f64() * 1000.0);
             }
             Err(e) => {
-                let err_str = e.to_string();
-                res.failure_reason = if err_str.contains("timeout") || err_str.contains("canceling") {
-                    FailureReason::Timeout
-                } else {
-                    FailureReason::Runtime(err_str)
-                };
+                res.failure_reason = categorize_db_error(&e.to_string());
                 let _ = tx.rollback().await;
                 return Ok(res);
             }

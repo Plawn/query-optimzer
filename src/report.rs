@@ -8,6 +8,66 @@ use tracing::info;
 
 use crate::types::{CandidateResult, FailureReason};
 
+/// Configuration for markdown output style
+#[derive(Clone, Copy)]
+struct MarkdownStyle {
+    use_emojis: bool,
+}
+
+impl MarkdownStyle {
+    fn with_emojis() -> Self {
+        Self { use_emojis: true }
+    }
+
+    fn plain() -> Self {
+        Self { use_emojis: false }
+    }
+
+    fn title(&self) -> &'static str {
+        if self.use_emojis { "# ⚡ SQL Optimization Report" } else { "# SQL Optimization Report" }
+    }
+
+    fn best_section(&self) -> &'static str {
+        if self.use_emojis { "## 🏆 Best Optimization Strategy" } else { "## Best Optimization Strategy" }
+    }
+
+    fn schema_section(&self) -> &'static str {
+        if self.use_emojis { "## 🗄️ Database Context" } else { "## Database Context" }
+    }
+
+    fn baseline_section(&self) -> &'static str {
+        if self.use_emojis { "## 🏁 Baseline" } else { "## Baseline" }
+    }
+
+    fn iteration_section(&self) -> &'static str {
+        if self.use_emojis { "## 📝 Iteration Log" } else { "## Iteration Log" }
+    }
+
+    fn json_section(&self) -> &'static str {
+        if self.use_emojis { "## 📊 Performance Timeline (JSON)" } else { "## Performance Timeline (JSON)" }
+    }
+
+    fn analysis_label(&self) -> &'static str {
+        if self.use_emojis { "**🧠 LLM Analysis:**" } else { "**LLM Analysis:**" }
+    }
+
+    fn attempt_icon(&self, is_valid: bool, is_improvement: bool) -> &'static str {
+        if self.use_emojis {
+            if is_valid {
+                if is_improvement { "✅" } else { "⚠️" }
+            } else {
+                "❌"
+            }
+        } else {
+            if is_valid {
+                if is_improvement { "[OK]" } else { "[SLOW]" }
+            } else {
+                "[FAIL]"
+            }
+        }
+    }
+}
+
 /// Print final optimization summary to logs.
 pub fn print_summary(baseline_time: f64, best_result: &CandidateResult) {
     let final_time = best_result.metrics.as_ref().unwrap().average_time_ms;
@@ -112,193 +172,16 @@ impl ReportGenerator {
         )
     }
 
-    pub fn generate_markdown(&self) -> Result<()> {
-        let mut file = File::create("optimization_report.md")?;
-
-        writeln!(file, "# ⚡ SQL Optimization Report")?;
-        writeln!(
-            file,
-            "**Date:** {}",
-            self.start_time.format("%Y-%m-%d %H:%M:%S")
-        )?;
-        writeln!(file, "**Total Iterations:** {}\n", self.attempts.len())?;
-
-        // 1. BEST RESULT SECTION
-        if let Some(best) = &self.best_candidate {
-            writeln!(file, "## 🏆 Best Optimization Strategy")?;
-            writeln!(file, "**Strategy Name:** {}", best.name)?;
-
-            if let Some(m) = &best.metrics {
-                writeln!(file, "- **Average Time:** `{:.4} ms`", m.average_time_ms)?;
-                if let Some(base) = &self.baseline {
-                    let base_time = base.metrics.as_ref().unwrap().average_time_ms;
-                    let speedup = base_time / m.average_time_ms;
-                    writeln!(file, "- **Speedup:** `{:.2}x` faster", speedup)?;
-                }
-            }
-
-            writeln!(file, "\n### Optimized SQL")?;
-            writeln!(
-                file,
-                "```sql\n{}\n```",
-                Self::format_sql_display(&best.sql)
-            )?;
-
-            if !best.indexes.is_empty() {
-                writeln!(file, "### Required Indexes")?;
-                writeln!(file, "```sql")?;
-                for idx in &best.indexes {
-                    writeln!(file, "{};", idx)?;
-                }
-                writeln!(file, "```")?;
-            }
-            writeln!(file, "\n---")?;
-        }
-
-        // 2. SCHEMA
-        writeln!(file, "## 🗄️ Database Context")?;
-        writeln!(
-            file,
-            "<details><summary>Click to view Schema</summary>\n\n```\n{}\n```\n</details>\n",
-            self.schema_snapshot
-        )?;
-
-        // 3. BASELINE
-        if let Some(base) = &self.baseline {
-            writeln!(file, "## 🏁 Baseline")?;
-            if let Some(m) = &base.metrics {
-                writeln!(file, "- **Time:** {:.2} ms", m.average_time_ms)?;
-                writeln!(
-                    file,
-                    "<details><summary>Baseline Plan</summary>\n\n```text\n{}\n```\n</details>\n",
-                    m.execution_plan
-                )?;
-            }
-        }
-
-        // 4. TIMELINE
-        writeln!(file, "## 📝 Iteration Log")?;
-
-        for attempt in &self.attempts {
-            let icon = if attempt.is_valid {
-                if attempt.metrics.as_ref().unwrap().average_time_ms
-                    < self
-                        .baseline
-                        .as_ref()
-                        .unwrap()
-                        .metrics
-                        .as_ref()
-                        .unwrap()
-                        .average_time_ms
-                {
-                    "✅"
-                } else {
-                    "⚠️"
-                }
-            } else {
-                "❌"
-            };
-
-            writeln!(
-                file,
-                "### {} Round {}: {}",
-                icon, attempt.id, attempt.name
-            )?;
-
-            // Analysis
-            writeln!(file, "\n**🧠 LLM Analysis:**")?;
-            writeln!(file, "> {}", attempt.analysis.replace('\n', "\n> "))?;
-            writeln!(file)?;
-
-            // Proposed SQL & Indexes
-            writeln!(file, "**Proposed Strategy:**")?;
-            writeln!(file, "<details><summary>Show SQL & Indexes</summary>\n")?;
-
-            writeln!(file, "**SQL:**")?;
-            writeln!(
-                file,
-                "```sql\n{}\n```",
-                Self::format_sql_display(&attempt.sql)
-            )?;
-
-            if !attempt.indexes.is_empty() {
-                writeln!(file, "\n**Indexes:**")?;
-                writeln!(file, "```sql")?;
-                for idx in &attempt.indexes {
-                    writeln!(file, "{};", idx)?;
-                }
-                writeln!(file, "```")?;
-            }
-            writeln!(file, "</details>\n")?;
-
-            // Result
-            match &attempt.failure_reason {
-                FailureReason::None => {
-                    let m = attempt.metrics.as_ref().unwrap();
-                    let color = if attempt.improvement_pct.unwrap_or(0.0) > 0.0 {
-                        "green"
-                    } else {
-                        "orange"
-                    };
-                    writeln!(
-                        file,
-                        "**Result:** <span style='color:{}'>Avg: {:.2}ms (Improvement: {:+.2}%)</span>",
-                        color,
-                        m.average_time_ms,
-                        attempt.improvement_pct.unwrap_or(0.0)
-                    )?;
-
-                    writeln!(
-                        file,
-                        "<details><summary>Execution Plan</summary>\n\n```text\n{}\n```\n</details>",
-                        m.execution_plan
-                    )?;
-                }
-                reason => {
-                    writeln!(file, "**Failed:** {}", reason)?;
-                    if matches!(reason, FailureReason::Syntax(_)) {
-                        writeln!(file, "> *SQL failed to parse or execute.*")?;
-                    }
-                }
-            }
-            writeln!(file, "\n---\n")?;
-        }
-
-        // 5. JSON DATA SECTION
-        writeln!(file, "## 📊 Performance Timeline (JSON)")?;
-        writeln!(file, "Raw data for visualization tools.")?;
-
-        let json_data: Vec<_> = self
-            .attempts
-            .iter()
-            .map(|a| {
-                json!({
-                    "round": a.id,
-                    "name": a.name,
-                    "valid": a.is_valid,
-                    "average_time_ms": a.metrics.as_ref().map(|m| m.average_time_ms),
-                    "improvement_pct": a.improvement_pct,
-                    "indexes_count": a.indexes.len(),
-                    "analysis": a.analysis
-                })
-            })
-            .collect();
-
-        writeln!(
-            file,
-            "```json\n{}\n```",
-            serde_json::to_string_pretty(&json_data)?
-        )?;
-
-        info!("Report generated: optimization_report.md");
-        Ok(())
-    }
-
-    /// Generate the markdown report as a String (without writing to file)
-    pub fn to_markdown(&self) -> String {
+    /// Generate markdown content with the given style configuration
+    fn generate_markdown_content(&self, style: MarkdownStyle) -> String {
         let mut output = String::new();
+        let baseline_time = self.baseline.as_ref()
+            .and_then(|b| b.metrics.as_ref())
+            .map(|m| m.average_time_ms);
 
-        output.push_str("# SQL Optimization Report\n");
+        // Header
+        output.push_str(style.title());
+        output.push('\n');
         output.push_str(&format!(
             "**Date:** {}\n",
             self.start_time.format("%Y-%m-%d %H:%M:%S")
@@ -307,14 +190,14 @@ impl ReportGenerator {
 
         // 1. BEST RESULT SECTION
         if let Some(best) = &self.best_candidate {
-            output.push_str("## Best Optimization Strategy\n");
+            output.push_str(style.best_section());
+            output.push('\n');
             output.push_str(&format!("**Strategy Name:** {}\n", best.name));
 
             if let Some(m) = &best.metrics {
                 output.push_str(&format!("- **Average Time:** `{:.4} ms`\n", m.average_time_ms));
-                if let Some(base) = &self.baseline {
-                    let base_time = base.metrics.as_ref().unwrap().average_time_ms;
-                    let speedup = base_time / m.average_time_ms;
+                if let Some(base_ms) = baseline_time {
+                    let speedup = base_ms / m.average_time_ms;
                     output.push_str(&format!("- **Speedup:** `{:.2}x` faster\n", speedup));
                 }
             }
@@ -326,8 +209,7 @@ impl ReportGenerator {
             ));
 
             if !best.indexes.is_empty() {
-                output.push_str("### Required Indexes\n");
-                output.push_str("```sql\n");
+                output.push_str("### Required Indexes\n```sql\n");
                 for idx in &best.indexes {
                     output.push_str(&format!("{};\n", idx));
                 }
@@ -337,7 +219,8 @@ impl ReportGenerator {
         }
 
         // 2. SCHEMA
-        output.push_str("## Database Context\n");
+        output.push_str(style.schema_section());
+        output.push('\n');
         output.push_str(&format!(
             "<details><summary>Click to view Schema</summary>\n\n```\n{}\n```\n</details>\n\n",
             self.schema_snapshot
@@ -345,7 +228,8 @@ impl ReportGenerator {
 
         // 3. BASELINE
         if let Some(base) = &self.baseline {
-            output.push_str("## Baseline\n");
+            output.push_str(style.baseline_section());
+            output.push('\n');
             if let Some(m) = &base.metrics {
                 output.push_str(&format!("- **Time:** {:.2} ms\n", m.average_time_ms));
                 output.push_str(&format!(
@@ -356,20 +240,15 @@ impl ReportGenerator {
         }
 
         // 4. TIMELINE
-        output.push_str("## Iteration Log\n");
+        output.push_str(style.iteration_section());
+        output.push('\n');
 
         for attempt in &self.attempts {
-            let icon = if attempt.is_valid {
-                if attempt.metrics.as_ref().unwrap().average_time_ms
-                    < self.baseline.as_ref().unwrap().metrics.as_ref().unwrap().average_time_ms
-                {
-                    "[OK]"
-                } else {
-                    "[SLOW]"
-                }
-            } else {
-                "[FAIL]"
-            };
+            let is_improvement = attempt.is_valid
+                && baseline_time.map_or(false, |base_ms| {
+                    attempt.metrics.as_ref().map_or(false, |m| m.average_time_ms < base_ms)
+                });
+            let icon = style.attempt_icon(attempt.is_valid, is_improvement);
 
             output.push_str(&format!(
                 "### {} Round {}: {}\n",
@@ -377,7 +256,7 @@ impl ReportGenerator {
             ));
 
             // Analysis
-            output.push_str("\n**LLM Analysis:**\n");
+            output.push_str(&format!("\n{}\n", style.analysis_label()));
             output.push_str(&format!("> {}\n\n", attempt.analysis.replace('\n', "\n> ")));
 
             // Proposed SQL & Indexes
@@ -391,8 +270,7 @@ impl ReportGenerator {
             ));
 
             if !attempt.indexes.is_empty() {
-                output.push_str("\n**Indexes:**\n");
-                output.push_str("```sql\n");
+                output.push_str("\n**Indexes:**\n```sql\n");
                 for idx in &attempt.indexes {
                     output.push_str(&format!("{};\n", idx));
                 }
@@ -404,11 +282,19 @@ impl ReportGenerator {
             match &attempt.failure_reason {
                 FailureReason::None => {
                     let m = attempt.metrics.as_ref().unwrap();
-                    output.push_str(&format!(
-                        "**Result:** Avg: {:.2}ms (Improvement: {:+.2}%)\n",
-                        m.average_time_ms,
-                        attempt.improvement_pct.unwrap_or(0.0)
-                    ));
+                    let improvement = attempt.improvement_pct.unwrap_or(0.0);
+                    if style.use_emojis {
+                        let color = if improvement > 0.0 { "green" } else { "orange" };
+                        output.push_str(&format!(
+                            "**Result:** <span style='color:{}'>Avg: {:.2}ms (Improvement: {:+.2}%)</span>\n",
+                            color, m.average_time_ms, improvement
+                        ));
+                    } else {
+                        output.push_str(&format!(
+                            "**Result:** Avg: {:.2}ms (Improvement: {:+.2}%)\n",
+                            m.average_time_ms, improvement
+                        ));
+                    }
 
                     output.push_str(&format!(
                         "<details><summary>Execution Plan</summary>\n\n```text\n{}\n```\n</details>\n",
@@ -417,13 +303,17 @@ impl ReportGenerator {
                 }
                 reason => {
                     output.push_str(&format!("**Failed:** {}\n", reason));
+                    if style.use_emojis && matches!(reason, FailureReason::Syntax(_)) {
+                        output.push_str("> *SQL failed to parse or execute.*\n");
+                    }
                 }
             }
             output.push_str("\n---\n\n");
         }
 
         // 5. JSON DATA SECTION
-        output.push_str("## Performance Timeline (JSON)\n");
+        output.push_str(style.json_section());
+        output.push('\n');
         output.push_str("Raw data for visualization tools.\n");
 
         let json_data: Vec<_> = self
@@ -447,5 +337,18 @@ impl ReportGenerator {
         }
 
         output
+    }
+
+    pub fn generate_markdown(&self) -> Result<()> {
+        let content = self.generate_markdown_content(MarkdownStyle::with_emojis());
+        let mut file = File::create("optimization_report.md")?;
+        file.write_all(content.as_bytes())?;
+        info!("Report generated: optimization_report.md");
+        Ok(())
+    }
+
+    /// Generate the markdown report as a String (without writing to file)
+    pub fn to_markdown(&self) -> String {
+        self.generate_markdown_content(MarkdownStyle::plain())
     }
 }
