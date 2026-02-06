@@ -226,7 +226,7 @@ impl ParsedPlan {
         sorted.sort_by(|a, b| {
             let a_total = a.actual_time_ms * a.loops as f64;
             let b_total = b.actual_time_ms * b.loops as f64;
-            b_total.partial_cmp(&a_total).unwrap()
+            b_total.total_cmp(&a_total)
         });
         sorted.into_iter().take(top_n).collect()
     }
@@ -335,7 +335,7 @@ impl OptimizationHistory {
                 (t.clone(), avg)
             })
             .collect();
-        results.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+        results.sort_by(|a, b| b.1.total_cmp(&a.1));
         results
     }
 
@@ -518,6 +518,8 @@ pub struct AppContext {
 impl AppContext {
     /// Create the application context with database pool and LLM client.
     pub async fn new(config: AppConfig) -> Result<Self> {
+        use anyhow::Context;
+
         let pool = PgPoolOptions::new()
             .max_connections(5)
             .connect(&config.database_url)
@@ -525,13 +527,15 @@ impl AppContext {
 
         let azure_config = AzureConfig::new()
             .with_api_base(
-                env::var("AZURE_OPENAI_ENDPOINT").expect("AZURE_OPENAI_ENDPOINT not set"),
+                env::var("AZURE_OPENAI_ENDPOINT").context("AZURE_OPENAI_ENDPOINT not set")?,
             )
             .with_api_version("2024-02-15-preview")
             .with_deployment_id(
-                env::var("AZURE_DEPLOYMENT_ID").expect("AZURE_DEPLOYMENT_ID not set"),
+                env::var("AZURE_DEPLOYMENT_ID").context("AZURE_DEPLOYMENT_ID not set")?,
             )
-            .with_api_key(env::var("AZURE_OPENAI_API_KEY").expect("AZURE_OPENAI_API_KEY not set"));
+            .with_api_key(
+                env::var("AZURE_OPENAI_API_KEY").context("AZURE_OPENAI_API_KEY not set")?,
+            );
 
         Ok(Self {
             pool,

@@ -16,6 +16,9 @@ pub struct AppConfig {
     pub bench_timeout_sec: u64,
     #[serde(default = "default_use_hypopg")]
     pub use_hypopg: bool,
+    /// Minimum improvement percentage to consider a result "better" (avoids timing noise)
+    #[serde(default = "default_min_improvement_threshold")]
+    pub min_improvement_threshold: f64,
     /// Base parameter values for $1, $2, etc. placeholders in the query
     #[serde(default)]
     pub params: Vec<String>,
@@ -48,6 +51,10 @@ pub fn default_use_hypopg() -> bool {
     false
 }
 
+pub fn default_min_improvement_threshold() -> f64 {
+    2.0
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -58,6 +65,7 @@ impl Default for AppConfig {
             max_rounds: default_rounds(),
             bench_timeout_sec: default_timeout_sec(),
             use_hypopg: default_use_hypopg(),
+            min_improvement_threshold: default_min_improvement_threshold(),
             params: Vec::new(),
             param_variations: Vec::new(),
         }

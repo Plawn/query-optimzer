@@ -119,17 +119,13 @@ async fn get_table_schema(pool: &PgPool, table_name: &str) -> Result<Option<Tabl
     let row_estimate: i64 = info.get("row_estimate");
     let total_size_bytes: i64 = info.get("total_size_bytes");
 
-    // Get column statistics from pg_stats and information_schema
-    let columns = get_column_stats(pool, table_name).await?;
-
-    // Get index statistics
-    let indexes = get_index_stats(pool, table_name).await?;
-
-    // Get foreign keys
-    let foreign_keys = get_foreign_keys(pool, table_name).await?;
-
-    // Get constraints
-    let constraints = get_constraints(pool, table_name).await?;
+    // Fetch column stats, indexes, foreign keys, and constraints in parallel
+    let (columns, indexes, foreign_keys, constraints) = tokio::try_join!(
+        get_column_stats(pool, table_name),
+        get_index_stats(pool, table_name),
+        get_foreign_keys(pool, table_name),
+        get_constraints(pool, table_name),
+    )?;
 
     Ok(Some(TableSchema {
         table_name: table_name.to_string(),
@@ -238,20 +234,6 @@ pub async fn get_query_plan(
     Ok(plan)
 }
 
-#[allow(dead_code)]
-pub async fn get_query_plan_json(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    sql: &str,
-) -> Result<String> {
-    let explain_sql = format!("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {}", sql);
-    let rows = sqlx::query(&explain_sql).fetch_all(&mut **tx).await?;
-    let plan = rows
-        .first()
-        .map(|r| r.get::<String, _>(0))
-        .unwrap_or_default();
-    Ok(plan)
-}
-
 pub async fn get_checksum(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     query: &str,
@@ -282,13 +264,10 @@ pub async fn check_hypothetical_utility(
         .execute(&mut *tx)
         .await;
 
-    let safe_def = index_def.replace("'", "''");
-    if let Err(e) = sqlx::query(&format!(
-        "SELECT * FROM hypopg_create_index('{}')",
-        safe_def
-    ))
-    .execute(&mut *tx)
-    .await
+    if let Err(e) = sqlx::query("SELECT * FROM hypopg_create_index($1)")
+        .bind(index_def)
+        .execute(&mut *tx)
+        .await
     {
         return Err(anyhow!("HypoPG Error: {}", e));
     }

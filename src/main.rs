@@ -2,7 +2,7 @@
 //!
 //! This is the command-line interface for the SQL optimizer library.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use async_openai::config::AzureConfig;
 use async_openai::Client;
 use dotenv::dotenv;
@@ -28,29 +28,29 @@ fn init_logging() {
 /// Create the Azure OpenAI client from environment variables.
 fn create_llm_client() -> Result<Client<AzureConfig>> {
     let azure_config = AzureConfig::new()
-        .with_api_base(env::var("AZURE_OPENAI_ENDPOINT").expect("AZURE_OPENAI_ENDPOINT not set"))
+        .with_api_base(env::var("AZURE_OPENAI_ENDPOINT").context("AZURE_OPENAI_ENDPOINT not set")?)
         .with_api_version("2024-02-15-preview")
-        .with_deployment_id(env::var("AZURE_DEPLOYMENT_ID").expect("AZURE_DEPLOYMENT_ID not set"))
-        .with_api_key(env::var("AZURE_OPENAI_API_KEY").expect("AZURE_OPENAI_API_KEY not set"));
+        .with_deployment_id(env::var("AZURE_DEPLOYMENT_ID").context("AZURE_DEPLOYMENT_ID not set")?)
+        .with_api_key(env::var("AZURE_OPENAI_API_KEY").context("AZURE_OPENAI_API_KEY not set")?);
 
     Ok(Client::with_config(azure_config))
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    init_logging();
     dotenv().ok();
+    init_logging();
 
     let config = load_config();
     info!("Starting SQL Optimizer");
     info!("Query: {:.80}...", config.query);
 
+    let llm_client = create_llm_client()?;
+
     let pool = PgPoolOptions::new()
         .max_connections(5)
         .connect(&config.database_url)
         .await?;
-
-    let llm_client = create_llm_client()?;
     let store = InMemorySessionStore::new();
     let engine = OptimizationEngine::new(store, pool, llm_client);
 

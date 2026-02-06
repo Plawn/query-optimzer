@@ -19,9 +19,6 @@ use crate::types::{CandidateResult, OptimizationAttempt};
 
 use super::progress::{OptimizationEngineResult, ProgressCallback};
 
-/// Minimum improvement percentage to consider a result "better".
-/// This avoids noise from timing variance.
-const MIN_IMPROVEMENT_THRESHOLD: f64 = 2.0;
 
 /// Result of a single optimization round.
 #[derive(Debug, Clone)]
@@ -34,6 +31,8 @@ pub struct RoundResult {
     pub best_this_round: Option<CandidateResult>,
     /// Whether an improvement was found.
     pub improvement_found: bool,
+    /// Whether the session is finished (max rounds reached or completed).
+    pub finished: bool,
 }
 
 /// The main optimization engine.
@@ -112,16 +111,17 @@ impl<S: SessionStore> OptimizationEngine<S> {
 
         // Update session state
         session.state.schema = Some(schema);
-        session.state.baseline = Some(baseline_result.clone());
-        session.state.baseline_targets = Some(baseline_targets);
         session.state.best_result = Some(baseline_result.clone());
+        session.state.baseline_targets = Some(baseline_targets);
         session.state.current_round = 0;
         session.updated_at = Utc::now();
-        self.store.update(&session_id, session).await?;
 
         if let Some(p) = &progress {
             p.on_round_complete(0, &baseline_result);
         }
+
+        session.state.baseline = Some(baseline_result);
+        self.store.update(&session_id, session).await?;
 
         Ok(session_id)
     }
@@ -176,7 +176,13 @@ impl<S: SessionStore> OptimizationEngine<S> {
             session.status = SessionStatus::Completed;
             session.updated_at = Utc::now();
             self.store.update(session_id, session).await?;
-            return Err(anyhow!("Max rounds reached"));
+            return Ok(RoundResult {
+                round: round - 1,
+                candidates_tested: 0,
+                best_this_round: None,
+                improvement_found: false,
+                finished: true,
+            });
         }
 
         info!(
@@ -244,6 +250,7 @@ impl<S: SessionStore> OptimizationEngine<S> {
                 candidates_tested: 0,
                 best_this_round: None,
                 improvement_found: false,
+                finished: false,
             });
         }
 
@@ -278,8 +285,6 @@ impl<S: SessionStore> OptimizationEngine<S> {
                 });
             }
 
-            session.state.attempts.push(result.clone());
-
             if let Some(p) = &progress {
                 p.on_candidate_tested(&result);
             }
@@ -292,19 +297,19 @@ impl<S: SessionStore> OptimizationEngine<S> {
                     ((current_best_time - m.average_time_ms) / current_best_time) * 100.0;
 
                 if m.average_time_ms < current_best_time
-                    && improvement_vs_current >= MIN_IMPROVEMENT_THRESHOLD
+                    && improvement_vs_current >= config.min_improvement_threshold
                 {
                     info!(
                         "    NEW BEST: {:.2}ms ({:+.1}% vs baseline, {:+.1}% vs previous best)",
                         m.average_time_ms, improvement_vs_baseline, improvement_vs_current
                     );
                     best_result = result.clone();
-                    best_this_round = Some(result);
+                    best_this_round = Some(result.clone());
                     round_improvement = Some(improvement_vs_baseline);
                 } else if m.average_time_ms < current_best_time {
                     info!(
                         "    Marginal: {:.2}ms ({:+.1}% - below {}% threshold)",
-                        m.average_time_ms, improvement_vs_current, MIN_IMPROVEMENT_THRESHOLD
+                        m.average_time_ms, improvement_vs_current, config.min_improvement_threshold
                     );
                 } else {
                     info!("    Slower: {:.2}ms", m.average_time_ms);
@@ -312,6 +317,8 @@ impl<S: SessionStore> OptimizationEngine<S> {
             } else {
                 warn!("    Failed: {}", result.failure_reason);
             }
+
+            session.state.attempts.push(result);
         }
 
         // Update strategy
@@ -326,24 +333,25 @@ impl<S: SessionStore> OptimizationEngine<S> {
         }
 
         // Update session
-        session.state.best_result = Some(best_result.clone());
-        session.updated_at = Utc::now();
-
-        if round >= config.max_rounds {
+        let finished = round >= config.max_rounds;
+        if finished {
             session.status = SessionStatus::Completed;
         }
-
-        self.store.update(session_id, session).await?;
 
         if let Some(p) = &progress {
             p.on_round_complete(round, &best_result);
         }
+
+        session.state.best_result = Some(best_result);
+        session.updated_at = Utc::now();
+        self.store.update(session_id, session).await?;
 
         Ok(RoundResult {
             round,
             candidates_tested,
             best_this_round,
             improvement_found: round_improvement.is_some(),
+            finished,
         })
     }
 
@@ -373,30 +381,15 @@ impl<S: SessionStore> OptimizationEngine<S> {
                 }
             }
 
-            match self.run_round(session_id, progress.clone()).await {
-                Ok(_) => {
-                    let session = self
-                        .store
-                        .get(session_id)
-                        .await?
-                        .ok_or_else(|| anyhow!("Session not found"))?;
+            let round_result = self.run_round(session_id, progress.clone()).await?;
 
-                    if session.is_finished() {
-                        return self.build_result(&session, progress).await;
-                    }
-                }
-                Err(e) => {
-                    let error_msg = e.to_string();
-                    if error_msg.contains("Max rounds reached") {
-                        let session = self
-                            .store
-                            .get(session_id)
-                            .await?
-                            .ok_or_else(|| anyhow!("Session not found"))?;
-                        return self.build_result(&session, progress).await;
-                    }
-                    return Err(e);
-                }
+            if round_result.finished {
+                let session = self
+                    .store
+                    .get(session_id)
+                    .await?
+                    .ok_or_else(|| anyhow!("Session not found"))?;
+                return self.build_result(session, progress).await;
             }
         }
     }
@@ -404,18 +397,16 @@ impl<S: SessionStore> OptimizationEngine<S> {
     /// Build the final optimization result.
     async fn build_result(
         &self,
-        session: &Session,
+        session: Session,
         progress: Option<Arc<dyn ProgressCallback>>,
     ) -> Result<OptimizationEngineResult> {
         let baseline = session
             .state
             .baseline
-            .clone()
             .ok_or_else(|| anyhow!("No baseline"))?;
         let best = session
             .state
             .best_result
-            .clone()
             .ok_or_else(|| anyhow!("No best result"))?;
 
         let baseline_time = baseline.metrics.as_ref().unwrap().average_time_ms;

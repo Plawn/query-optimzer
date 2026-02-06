@@ -12,6 +12,9 @@ use crate::types::{
 };
 use crate::utils::clean_sql;
 
+/// Maximum acceptable variance (%) across parameter variations before warning.
+const PARAM_VARIANCE_WARN_THRESHOLD: f64 = 50.0;
+
 /// Categorize a database error into the appropriate FailureReason
 fn categorize_db_error(err: &str) -> FailureReason {
     if err.contains("syntax") {
@@ -95,7 +98,7 @@ pub async fn benchmark_candidate(
     let mut tx = ctx.pool.begin().await?;
     let _ = sqlx::query(&format!(
         "SET LOCAL statement_timeout = '{}'",
-        timeout * 1000
+        timeout.saturating_mul(1000)
     ))
     .execute(&mut *tx)
     .await;
@@ -108,7 +111,9 @@ pub async fn benchmark_candidate(
                 res.failure_reason =
                     FailureReason::Runtime(format!("Index Creation Failed: {}", err_msg));
                 // Rollback failed transaction before returning
-                let _ = tx.rollback().await;
+                if let Err(e) = tx.rollback().await {
+                    warn!("Failed to rollback transaction: {}", e);
+                }
                 return Ok(res);
             }
         }
@@ -164,7 +169,9 @@ pub async fn benchmark_candidate(
             }
             Err(e) => {
                 res.failure_reason = categorize_db_error(&e.to_string());
-                let _ = tx.rollback().await;
+                if let Err(e) = tx.rollback().await {
+                    warn!("Failed to rollback transaction: {}", e);
+                }
                 return Ok(res);
             }
         }
@@ -172,7 +179,7 @@ pub async fn benchmark_candidate(
 
     tx.rollback().await?;
 
-    durations.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    durations.sort_by(|a, b| a.total_cmp(b));
 
     // Use trimmed mean (remove min/max outliers) if we have enough samples
     let trimmed_avg = if durations.len() >= 4 {
@@ -281,10 +288,16 @@ pub async fn test_parameter_variations(ctx: &Arc<AppContext>, best_result: &Cand
     for (i, params) in ctx.config.param_variations.iter().enumerate() {
         let varied_sql = substitute_params(&best_result.sql, params);
 
-        let mut tx = ctx.pool.begin().await.unwrap();
+        let mut tx = match ctx.pool.begin().await {
+            Ok(tx) => tx,
+            Err(e) => {
+                warn!("  Variation {}: failed to begin transaction: {}", i + 1, e);
+                continue;
+            }
+        };
         let _ = sqlx::query(&format!(
             "SET LOCAL statement_timeout = '{}'",
-            ctx.config.bench_timeout_sec * 1000
+            ctx.config.bench_timeout_sec.saturating_mul(1000)
         ))
         .execute(&mut *tx)
         .await;
@@ -301,7 +314,9 @@ pub async fn test_parameter_variations(ctx: &Arc<AppContext>, best_result: &Cand
             }
         }
 
-        let _ = tx.rollback().await;
+        if let Err(e) = tx.rollback().await {
+            warn!("  Variation {}: failed to rollback: {}", i + 1, e);
+        }
     }
 
     if times.len() >= 2 {
@@ -309,7 +324,7 @@ pub async fn test_parameter_variations(ctx: &Arc<AppContext>, best_result: &Cand
         let min_time = times.iter().cloned().fold(f64::MAX, f64::min);
         let variance = (max_time - min_time) / min_time * 100.0;
 
-        if variance > 50.0 {
+        if variance > PARAM_VARIANCE_WARN_THRESHOLD {
             warn!(
                 "Query performance varies significantly across parameters ({:.1}% variance)",
                 variance
