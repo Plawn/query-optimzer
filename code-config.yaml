@@ -1,0 +1,54 @@
+# Code Optimizer config — analyzing itself (code-optimizer crate)
+
+# Files to analyze
+target:
+  - "crates/code-optimizer/src/**/*.rs"
+
+# Files to exclude
+exclude: []
+
+# LLM providers
+audit_provider: claude
+remediation_provider: claude
+
+# Evaluation mode: "llm", "static_analysis", or "combined"
+evaluator: combined
+
+# Static analysis commands
+static_analysis_commands:
+  - name: clippy
+    command: cargo
+    args: ["clippy", "-p", "code-optimizer", "--message-format=short", "--quiet"]
+    read_stderr: true
+    issue_regex: '(?P<file>[^:]+):(?P<line>\d+):\d+: (?P<severity>warning|error)[^:]*: (?P<message>.+)'
+    severity_map:
+      error: high
+      warning: medium
+
+# Optimization settings
+max_rounds: 5
+min_improvement_threshold: 2.0
+cli_timeout_sec: 180
+
+# Git settings
+workdir: "."
+branch: "code-optimizer/self-optimize"
+
+# Convergence
+quality_target: 90.0
+stagnation_window: 3
+stagnation_tolerance: 5.0
+
+# Custom prompts (appended to built-in)
+audit_prompt: |
+  This is a Rust crate (edition 2024) that implements a code optimization domain
+  on top of a generic optimization framework. Focus on:
+  - Correct async patterns (no blocking in async, proper error propagation)
+  - Git subprocess safety (command injection, proper error handling)
+  - Robust JSON parsing of LLM outputs
+  - Proper use of the Domain trait contract
+
+remediation_prompt: |
+  This is Rust code using async-trait, tokio, and anyhow.
+  The crate must compile with `cargo build` after your changes.
+  Do NOT change the public API (types in lib.rs re-exports).
