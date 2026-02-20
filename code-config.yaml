@@ -28,7 +28,7 @@ static_analysis_commands:
 # Optimization settings
 max_rounds: 5
 min_improvement_threshold: 2.0
-cli_timeout_sec: 180
+cli_timeout_sec: 1800
 
 # Git settings
 workdir: "."
