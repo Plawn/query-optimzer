@@ -213,6 +213,13 @@ impl Evaluator for LlmAuditEvaluator {
                 AuditResult::default()
             });
 
+        debug!("Audit summary: {}", audit_result.summary);
+        debug!(
+            "Audit found {} issues, quality_score={:.0}",
+            audit_result.issues.len(),
+            audit_result.quality_score,
+        );
+
         let breakdown = IssueSeverityBreakdown::from_issues(&audit_result.issues);
         let issue_count = breakdown.weighted_count();
 

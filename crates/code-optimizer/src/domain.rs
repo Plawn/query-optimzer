@@ -86,6 +86,17 @@ impl Domain for CodeDomain {
             baseline_metrics.quality_score,
             baseline_metrics.issues.len(),
         );
+        for issue in &baseline_metrics.issues {
+            let location = match (&issue.file, issue.line) {
+                (Some(f), Some(l)) => format!(" ({}:{})", f, l),
+                (Some(f), None) => format!(" ({})", f),
+                _ => String::new(),
+            };
+            info!(
+                "  [{:?}] [{}] {}{}",
+                issue.severity, issue.category, issue.message, location,
+            );
+        }
 
         let baseline_result = EvalResult {
             id: 0,

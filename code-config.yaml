@@ -8,7 +8,7 @@ target:
 exclude: []
 
 # LLM providers
-audit_provider: claude
+audit_provider: codex
 remediation_provider: claude
 
 # Evaluation mode: "llm", "static_analysis", or "combined"
