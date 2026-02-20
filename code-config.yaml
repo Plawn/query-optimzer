@@ -16,7 +16,7 @@ phases:
   - combined
 
 # LLM providers
-audit_provider: codex
+audit_provider: claude
 remediation_provider: claude
 
 # Evaluation mode: "llm", "static_analysis", or "combined"
@@ -40,7 +40,7 @@ cli_timeout_sec: 1800
 
 # Git settings
 workdir: "."
-branch: "code-optimizer/self-optimize"
+branch: "code-optimizer/self-optimize-2"
 
 # Convergence
 quality_target: 90.0

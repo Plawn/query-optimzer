@@ -49,6 +49,18 @@ impl ProgressCallback<CodeDomain> for ConsoleProgress {
                     result.name, metrics.issue_count, metrics.quality_score, improvement,
                 );
                 info!("    Issues: {}", breakdown);
+                // Log each finding with severity and title
+                for issue in &metrics.issues {
+                    let location = match (&issue.file, issue.line) {
+                        (Some(f), Some(l)) => format!(" ({}:{})", f, l),
+                        (Some(f), None) => format!(" ({})", f),
+                        _ => String::new(),
+                    };
+                    info!(
+                        "      [{:?}] [{}] {}{}",
+                        issue.severity, issue.category, issue.message, location,
+                    );
+                }
                 if !files_modified.is_empty() {
                     info!(
                         "    Files modified: {} ({})",
