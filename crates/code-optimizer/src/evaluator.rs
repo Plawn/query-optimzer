@@ -8,7 +8,7 @@ use tracing::{debug, info, warn};
 
 use crate::runner::CliRunner;
 use crate::types::{
-    AuditResult, CodeConfig, CodeMetrics, EvaluatorMode, Issue, IssueSeverity,
+    CodeConfig, CodeMetrics, EvaluatorMode, Issue, IssueSeverity,
     IssueSeverityBreakdown, StaticAnalysisCommand, ToolResult,
 };
 
@@ -207,14 +207,10 @@ impl Evaluator for LlmAuditEvaluator {
         let audit_result = self
             .runner
             .run_audit(workdir, &self.audit_prompt, target_files, self.timeout)
-            .await
-            .unwrap_or_else(|e| {
-                warn!("LLM audit failed, using empty result: {}", e);
-                AuditResult::default()
-            });
+            .await?;
 
-        debug!("Audit summary: {}", audit_result.summary);
-        debug!(
+        info!("Audit summary: {}", audit_result.summary);
+        info!(
             "Audit found {} issues, quality_score={:.0}",
             audit_result.issues.len(),
             audit_result.quality_score,

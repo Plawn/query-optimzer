@@ -105,7 +105,7 @@ impl CliRunner for ClaudeRunner {
         .await?;
 
         let stdout = String::from_utf8_lossy(&output.stdout);
-        debug!("Claude audit raw output length: {} bytes", stdout.len());
+        debug!("Claude audit raw output ({} bytes):\n{}", stdout.len(), stdout);
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -228,7 +228,12 @@ impl CliRunner for CodexRunner {
             Self::spawn_codex(workdir, &full_prompt, &["--full-auto", "--json"], timeout).await?;
 
         let stdout = String::from_utf8_lossy(&output.stdout);
-        debug!("Codex audit raw output length: {} bytes", stdout.len());
+        debug!("Codex audit raw output ({} bytes):\n{}", stdout.len(), stdout);
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            warn!("Codex audit exited with non-zero status: {}", stderr);
+        }
 
         parse_audit_output(&stdout)
     }
