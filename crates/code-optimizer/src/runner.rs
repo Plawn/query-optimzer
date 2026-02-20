@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use std::path::Path;
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tracing::{debug, info, warn};
 
@@ -43,7 +43,8 @@ pub trait CliRunner: Send + Sync {
 pub struct ClaudeRunner;
 
 impl ClaudeRunner {
-    /// Spawn `claude -p` with the prompt piped through stdin.
+    /// Spawn `claude -p`, write prompt to stdin, and stream stdout line-by-line.
+    /// Each line is logged at DEBUG level as it arrives.
     async fn spawn_claude(
         workdir: &Path,
         prompt: &str,
@@ -74,15 +75,56 @@ impl ClaudeRunner {
                 .write_all(prompt.as_bytes())
                 .await
                 .context("Failed to write prompt to claude stdin")?;
-            // Drop stdin to close it and signal end of input
         }
 
-        let output = tokio::time::timeout(timeout, child.wait_with_output())
+        let stdout_pipe = child.stdout.take().context("Failed to capture claude stdout")?;
+        let stderr_pipe = child.stderr.take().context("Failed to capture claude stderr")?;
+
+        let stderr_handle = tokio::spawn(async move {
+            let mut buf = String::new();
+            let mut reader = BufReader::new(stderr_pipe);
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line).await {
+                    Ok(0) => break,
+                    Ok(_) => buf.push_str(&line),
+                    Err(_) => break,
+                }
+            }
+            buf
+        });
+
+        let stdout_handle = tokio::spawn(async move {
+            let mut buf = String::new();
+            let mut reader = BufReader::new(stdout_pipe);
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line).await {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        debug!("[claude] {}", line.trim_end());
+                        buf.push_str(&line);
+                    }
+                    Err(_) => break,
+                }
+            }
+            buf
+        });
+
+        let work = async {
+            let stdout = stdout_handle.await.unwrap_or_default();
+            let stderr = stderr_handle.await.unwrap_or_default();
+            let status = child.wait().await.context("Failed to wait for claude")?;
+            Ok::<_, anyhow::Error>(std::process::Output {
+                status,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            })
+        };
+
+        tokio::time::timeout(timeout, work)
             .await
             .context("Claude CLI timed out")?
-            .context("Failed to wait for claude CLI")?;
-
-        Ok(output)
     }
 }
 
@@ -181,7 +223,8 @@ impl CliRunner for ClaudeRunner {
 pub struct CodexRunner;
 
 impl CodexRunner {
-    /// Spawn `codex exec` with the prompt piped through stdin.
+    /// Spawn `codex exec`, write prompt to stdin, and stream stdout line-by-line.
+    /// Each line is logged at DEBUG level as it arrives.
     async fn spawn_codex(
         workdir: &Path,
         prompt: &str,
@@ -214,12 +257,56 @@ impl CodexRunner {
                 .context("Failed to write prompt to codex stdin")?;
         }
 
-        let output = tokio::time::timeout(timeout, child.wait_with_output())
+        let stdout_pipe = child.stdout.take().context("Failed to capture codex stdout")?;
+        let stderr_pipe = child.stderr.take().context("Failed to capture codex stderr")?;
+
+        // Collect stderr in background
+        let stderr_handle = tokio::spawn(async move {
+            let mut buf = String::new();
+            let mut reader = BufReader::new(stderr_pipe);
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line).await {
+                    Ok(0) => break,
+                    Ok(_) => buf.push_str(&line),
+                    Err(_) => break,
+                }
+            }
+            buf
+        });
+
+        // Stream stdout line-by-line, logging each at debug level
+        let stdout_handle = tokio::spawn(async move {
+            let mut buf = String::new();
+            let mut reader = BufReader::new(stdout_pipe);
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line).await {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        debug!("[codex] {}", line.trim_end());
+                        buf.push_str(&line);
+                    }
+                    Err(_) => break,
+                }
+            }
+            buf
+        });
+
+        let work = async {
+            let stdout = stdout_handle.await.unwrap_or_default();
+            let stderr = stderr_handle.await.unwrap_or_default();
+            let status = child.wait().await.context("Failed to wait for codex")?;
+            Ok::<_, anyhow::Error>(std::process::Output {
+                status,
+                stdout: stdout.into_bytes(),
+                stderr: stderr.into_bytes(),
+            })
+        };
+
+        tokio::time::timeout(timeout, work)
             .await
             .context("Codex CLI timed out")?
-            .context("Failed to wait for codex CLI")?;
-
-        Ok(output)
     }
 }
 
