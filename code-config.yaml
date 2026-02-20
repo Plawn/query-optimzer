@@ -10,9 +10,9 @@ exclude: []
 # Analysis phases to run, in order (required, error if empty)
 # Valid: security_audit, code_quality, performance, bug_detection, combined
 phases:
-  - security_audit
+  # - security_audit
   - code_quality
-  - performance
+  # - performance
   - combined
 
 # LLM providers
