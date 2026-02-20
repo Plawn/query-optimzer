@@ -1,79 +1,28 @@
-use anyhow::{anyhow, Context, Result};
-use async_openai::{
-    config::Config,
-    types::{
-        ChatCompletionRequestMessage, ChatCompletionRequestSystemMessageArgs,
-        ChatCompletionRequestUserMessageArgs, ChatCompletionResponseFormat,
-        ChatCompletionResponseFormatType, CreateChatCompletionRequestArgs,
-    },
-    Client,
-};
-use std::sync::Arc;
+use anyhow::Result;
+use optimization_framework::types::FailureReason;
+use optimization_framework::EvalResult;
 
 use crate::explain_parser::{diagnose_problems, generate_bottleneck_summary};
 use crate::types::{
-    AppContext, CandidateResult, EnrichedSchema, FailureReason, LlmCandidate, LlmProposal,
-    OptimizationHistory, OptimizationStrategy, ParsedPlan,
+    EnrichedSchema, LlmCandidate, LlmProposal, ParsedPlan, SqlContext, SqlMetrics,
 };
-use crate::utils::extract_json;
+use optimization_framework::OptimizationHistory;
+use std::sync::Arc;
 
-// =============================================================================
-// LLM Request Helper
-// =============================================================================
-
-/// Send a request to the LLM and parse the response into candidates
-async fn send_llm_request<C: Config>(
-    client: &Client<C>,
+async fn send_llm_request(
+    ctx: &SqlContext,
     system_prompt: String,
     user_content: String,
 ) -> Result<Vec<LlmCandidate>> {
-    let request = CreateChatCompletionRequestArgs::default()
-        .messages(vec![
-            ChatCompletionRequestMessage::System(
-                ChatCompletionRequestSystemMessageArgs::default()
-                    .content(system_prompt)
-                    .build()?,
-            ),
-            ChatCompletionRequestMessage::User(
-                ChatCompletionRequestUserMessageArgs::default()
-                    .content(user_content)
-                    .build()?,
-            ),
-        ])
-        .response_format(ChatCompletionResponseFormat {
-            r#type: ChatCompletionResponseFormatType::JsonObject,
-        })
-        .temperature(0.2)
-        .build()?;
-
-    let response = client
-        .chat()
-        .create(request)
-        .await
-        .context("LLM API Error")?;
-
-    let content = response
-        .choices
-        .first()
-        .context("No response from LLM")?
-        .message
-        .content
-        .clone()
-        .unwrap_or_default();
-
-    let clean = extract_json(&content)?;
     let proposal: LlmProposal =
-        serde_json::from_str(&clean).map_err(|e| anyhow!("JSON Parse Error: {}. Raw: {}", e, content))?;
-
+        llm_utils::send_chat_completion_json(&ctx.llm_client, system_prompt, user_content).await?;
     Ok(proposal.candidates)
 }
 
-// =============================================================================
-// Prompt Building Helpers
-// =============================================================================
-
-/// Build the plan analysis section for prompts
-fn build_plan_analysis(parsed_plan: Option<&ParsedPlan>, current_best: &CandidateResult) -> String {
+fn build_plan_analysis(
+    parsed_plan: Option<&ParsedPlan>,
+    current_best: &EvalResult<SqlMetrics>,
+) -> String {
     if let Some(plan) = parsed_plan {
         generate_bottleneck_summary(plan)
     } else if let Some(metrics) = &current_best.metrics {
@@ -86,15 +35,13 @@ fn build_plan_analysis(parsed_plan: Option<&ParsedPlan>, current_best: &Candidat
     }
 }
 
-/// Common JSON output rules for all prompts
 const JSON_OUTPUT_RULES: &str = r#"RULES:
 1. OUTPUT JSON ONLY - no markdown, no explanation outside JSON
 2. Format: { "candidates": [ { "name": "Short Name", "analysis": "Your reasoning", "sql": "Full SQL", "indexes": ["CREATE INDEX ..."], "optimization_type": "type" } ] }
 3. "sql" must be SEMANTICALLY EQUIVALENT (same results)
 4. "indexes": NO CONCURRENTLY keyword"#;
 
-/// Build failure log from previous attempts
-fn build_failure_log(previous_attempts: &[CandidateResult]) -> String {
+fn build_failure_log(previous_attempts: &[EvalResult<SqlMetrics>]) -> String {
     let mut failure_log = String::new();
     for att in previous_attempts.iter().rev().take(4) {
         match &att.failure_reason {
@@ -123,13 +70,12 @@ fn build_failure_log(previous_attempts: &[CandidateResult]) -> String {
     failure_log
 }
 
-/// Build skip guidance from optimization history
 fn build_skip_guidance(history: &OptimizationHistory) -> String {
     let skip_types: Vec<String> = history
-        .failed_types
+        .failed_categories
         .iter()
-        .filter(|(opt_type, _)| history.should_skip(opt_type))
-        .map(|(opt_type, count)| format!("{:?} (failed {} times)", opt_type, count))
+        .filter(|(cat, _)| history.should_skip(cat))
+        .map(|(cat, count)| format!("{} (failed {} times)", cat, count))
         .collect();
 
     if skip_types.is_empty() {
@@ -142,7 +88,6 @@ fn build_skip_guidance(history: &OptimizationHistory) -> String {
     }
 }
 
-/// Generate diagnosis context for LLM
 fn generate_diagnosis_context(plan: &ParsedPlan) -> String {
     let problems = diagnose_problems(plan);
     if problems.is_empty() {
@@ -210,28 +155,22 @@ EXAMPLE OPTIMIZATIONS:
 "#;
 
 pub async fn generate_candidates(
-    ctx: &Arc<AppContext>,
+    ctx: &Arc<SqlContext>,
     schema: &EnrichedSchema,
-    current_best: &CandidateResult,
-    previous_attempts: &[CandidateResult],
+    current_best: &EvalResult<SqlMetrics>,
+    previous_attempts: &[EvalResult<SqlMetrics>],
     parsed_plan: Option<&ParsedPlan>,
     history: &OptimizationHistory,
-    strategy: &OptimizationStrategy,
+    phase_guidance: &str,
 ) -> Result<Vec<LlmCandidate>> {
     let schema_context = schema.to_llm_context();
-    let history_context = history.to_llm_context();
-    let phase_guidance = strategy.get_phase_guidance();
+    let history_context = history.to_context_string();
 
-    // Build failure history
     let failure_log = build_failure_log(previous_attempts);
-
-    // Generate plan analysis with diagnosis
     let plan_analysis = build_plan_analysis(parsed_plan, current_best);
     let diagnosis = parsed_plan
         .map(generate_diagnosis_context)
         .unwrap_or_default();
-
-    // Build skip list from history
     let skip_guidance = build_skip_guidance(history);
 
     let system_prompt = format!(
@@ -281,22 +220,33 @@ Each should target a specific issue identified in the plan.
 IMPORTANT: Always include at least one index on JOIN columns (foreign keys used in JOIN conditions).
 If indexes haven't helped, try query rewrites. If rewrites haven't helped, try combined approaches.
 "#,
-        sql = current_best.sql,
-        time = current_best.metrics.as_ref().map(|m| m.average_time_ms).unwrap_or(0.0),
+        sql = current_best
+            .metrics
+            .as_ref()
+            .map(|m| m.sql.as_str())
+            .unwrap_or(""),
+        time = current_best
+            .metrics
+            .as_ref()
+            .map(|m| m.average_time_ms)
+            .unwrap_or(0.0),
         plan_analysis = plan_analysis,
         diagnosis = diagnosis,
         skip_guidance = skip_guidance,
-        failures = if failure_log.is_empty() { "None yet".to_string() } else { failure_log },
+        failures = if failure_log.is_empty() {
+            "None yet".to_string()
+        } else {
+            failure_log
+        },
     );
 
-    send_llm_request(&ctx.llm_client, system_prompt, user_content).await
+    send_llm_request(&ctx, system_prompt, user_content).await
 }
 
-/// Generate incremental candidates - test one change at a time
 pub async fn generate_incremental_candidates(
-    ctx: &Arc<AppContext>,
+    ctx: &Arc<SqlContext>,
     schema: &EnrichedSchema,
-    current_best: &CandidateResult,
+    current_best: &EvalResult<SqlMetrics>,
     parsed_plan: Option<&ParsedPlan>,
 ) -> Result<Vec<LlmCandidate>> {
     let schema_context = schema.to_llm_context();
@@ -334,19 +284,22 @@ Generate 3 isolated optimizations:
 2. One SQL-rewrite-only solution (no new indexes)
 3. One different index approach
 "#,
-        sql = current_best.sql,
+        sql = current_best
+            .metrics
+            .as_ref()
+            .map(|m| m.sql.as_str())
+            .unwrap_or(""),
         plan_analysis = plan_analysis,
     );
 
-    send_llm_request(&ctx.llm_client, system_prompt, user_content).await
+    send_llm_request(&ctx, system_prompt, user_content).await
 }
 
-/// Combine successful optimizations
 pub async fn generate_combined_candidates(
-    ctx: &Arc<AppContext>,
+    ctx: &Arc<SqlContext>,
     schema: &EnrichedSchema,
     original_sql: &str,
-    successful_attempts: &[&CandidateResult],
+    successful_attempts: &[&EvalResult<SqlMetrics>],
 ) -> Result<Vec<LlmCandidate>> {
     if successful_attempts.is_empty() {
         return Ok(vec![]);
@@ -359,11 +312,9 @@ pub async fn generate_combined_candidates(
         .take(5)
         .map(|att| {
             format!(
-                "- {}: {:.1}% improvement\n  Indexes: {:?}\n  SQL changes: {}\n",
+                "- {}: {:.1}% improvement\n",
                 att.name,
                 att.improvement_pct.unwrap_or(0.0),
-                att.indexes,
-                if att.sql != original_sql { "Yes" } else { "No" }
             )
         })
         .collect();
@@ -398,5 +349,5 @@ Combine compatible optimizations into 1-2 unified solutions that apply multiple 
         successful = successful_summary,
     );
 
-    send_llm_request(&ctx.llm_client, system_prompt, user_content).await
+    send_llm_request(&ctx, system_prompt, user_content).await
 }

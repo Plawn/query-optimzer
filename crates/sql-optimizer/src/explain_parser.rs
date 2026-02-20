@@ -1,11 +1,10 @@
-use regex::Regex;
 use once_cell::sync::Lazy;
+use regex::Regex;
 
 use crate::types::{
     OptimizationCategory, ParsedPlan, PlanNode, PlanNodeType, ProblemDiagnosis,
 };
 
-// Pre-compiled regexes for parsing EXPLAIN output
 static NODE_PATTERN: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"^(\s*)->\s*(.+?)\s+\(cost=([0-9.]+)\.\.([0-9.]+)\s+rows=(\d+)").unwrap()
 });
@@ -58,7 +57,6 @@ pub fn parse_explain_text(explain_output: &str) -> ParsedPlan {
     let lines: Vec<&str> = explain_output.lines().collect();
 
     for line in &lines {
-        // Check for planning/execution time
         if let Some(caps) = PLANNING_TIME_PATTERN.captures(line) {
             planning_time_ms = caps[1].parse().unwrap_or(0.0);
             continue;
@@ -68,18 +66,17 @@ pub fn parse_explain_text(explain_output: &str) -> ParsedPlan {
             continue;
         }
 
-        // Try to match a plan node (either root or child)
-        let node_match = NODE_PATTERN.captures(line)
+        let node_match = NODE_PATTERN
+            .captures(line)
             .or_else(|| ROOT_NODE_PATTERN.captures(line));
 
         if let Some(caps) = node_match {
-            // Save previous node if exists
             if let Some(node) = current_node.take() {
                 nodes.push(node);
             }
 
             let indent = caps[1].len();
-            let depth = indent / 2; // Typically 2 spaces per level
+            let depth = indent / 2;
             let node_text = &caps[2];
             let start_cost: f64 = caps[3].parse().unwrap_or(0.0);
             let end_cost: f64 = caps[4].parse().unwrap_or(0.0);
@@ -108,48 +105,42 @@ pub fn parse_explain_text(explain_output: &str) -> ParsedPlan {
             continue;
         }
 
-        // Parse additional info for current node
         if let Some(ref mut node) = current_node {
-            // Actual time and rows
             if let Some(caps) = ACTUAL_PATTERN.captures(line) {
                 node.actual_time_ms = caps[2].parse().unwrap_or(0.0);
                 node.actual_rows = caps[3].parse().unwrap_or(0);
                 node.loops = caps[4].parse().unwrap_or(1);
             }
 
-            // Filter
             if let Some(caps) = FILTER_PATTERN.captures(line) {
                 node.filter = Some(caps[1].to_string());
             }
 
-            // Rows removed by filter
             if let Some(caps) = ROWS_REMOVED_PATTERN.captures(line) {
                 node.rows_removed_by_filter = Some(caps[1].parse().unwrap_or(0));
             }
 
-            // Buffers
             if let Some(caps) = BUFFERS_PATTERN.captures(line) {
                 node.shared_hit_blocks = caps[1].parse().unwrap_or(0);
-                node.shared_read_blocks = caps.get(2)
-                    .map(|m| m.as_str().parse().unwrap_or(0))
+                node.shared_read_blocks = caps
+                    .get(2)
+                    .map(|m: regex::Match<'_>| m.as_str().parse().unwrap_or(0))
                     .unwrap_or(0);
             }
 
-            // Join condition
             if let Some(caps) = JOIN_COND_PATTERN.captures(line) {
                 node.join_condition = Some(caps[1].to_string());
             }
         }
     }
 
-    // Don't forget the last node
     if let Some(node) = current_node {
         nodes.push(node);
     }
 
-    // Calculate totals
     let total_cost = nodes.first().map(|n| n.estimated_cost).unwrap_or(0.0);
-    let total_time_ms = nodes.first()
+    let total_time_ms = nodes
+        .first()
         .map(|n| n.actual_time_ms * n.loops as f64)
         .unwrap_or(0.0);
 
@@ -162,7 +153,6 @@ pub fn parse_explain_text(explain_output: &str) -> ParsedPlan {
     }
 }
 
-/// Check for sequential scans on large tables
 fn diagnose_seq_scans(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     let mut problems = Vec::new();
 
@@ -180,7 +170,6 @@ fn diagnose_seq_scans(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
         let mut suggested_column: Option<String> = None;
         let mut join_context = String::new();
 
-        // Find parent join condition
         for parent_idx in (0..idx).rev() {
             let parent = &plan.nodes[parent_idx];
             if parent.depth < node.depth {
@@ -196,7 +185,9 @@ fn diagnose_seq_scans(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
                                     let col = parts[1];
                                     let table_lower = table_name.to_lowercase();
                                     if table_lower.starts_with(&alias)
-                                        || alias.starts_with(&table_lower[..table_lower.len().min(3)])
+                                        || alias.starts_with(
+                                            &table_lower[..table_lower.len().min(3)],
+                                        )
                                     {
                                         suggested_column = Some(col.to_string());
                                     }
@@ -210,7 +201,11 @@ fn diagnose_seq_scans(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
         }
 
         let suggestion = if let Some(ref col) = suggested_column {
-            format!("CREATE INDEX idx_{table}_{col} ON {table}({col})", table = table_name, col = col)
+            format!(
+                "CREATE INDEX idx_{table}_{col} ON {table}({col})",
+                table = table_name,
+                col = col
+            )
         } else if let Some(ref filter) = node.filter {
             format!("Add an index on the filter column: {}", filter)
         } else {
@@ -235,12 +230,13 @@ fn diagnose_seq_scans(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     problems
 }
 
-/// Check for high filter ratios (index not selective enough)
 fn diagnose_high_filter_ratios(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     let mut problems = Vec::new();
 
     for node in &plan.nodes {
-        let Some(removed) = node.rows_removed_by_filter else { continue };
+        let Some(removed) = node.rows_removed_by_filter else {
+            continue;
+        };
         let total = node.actual_rows + removed;
         if total == 0 {
             continue;
@@ -267,7 +263,6 @@ fn diagnose_high_filter_ratios(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     problems
 }
 
-/// Check for nested loops with many iterations
 fn diagnose_nested_loops(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     let mut problems = Vec::new();
 
@@ -276,7 +271,9 @@ fn diagnose_nested_loops(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
             continue;
         }
 
-        let inner_time: f64 = plan.nodes.iter()
+        let inner_time: f64 = plan
+            .nodes
+            .iter()
             .filter(|n| n.depth > node.depth)
             .map(|n| n.actual_time_ms * n.loops as f64)
             .sum();
@@ -290,7 +287,8 @@ fn diagnose_nested_loops(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
                     node.loops
                 ),
                 affected_tables: vec![],
-                suggested_approach: "Consider hash join or add index to enable index nested loop".to_string(),
+                suggested_approach:
+                    "Consider hash join or add index to enable index nested loop".to_string(),
             });
         }
     }
@@ -298,7 +296,6 @@ fn diagnose_nested_loops(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     problems
 }
 
-/// Check for expensive sorts
 fn diagnose_expensive_sorts(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     let mut problems = Vec::new();
 
@@ -326,12 +323,14 @@ fn diagnose_expensive_sorts(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     problems
 }
 
-/// Check for expensive aggregations
 fn diagnose_aggregations(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     let mut problems = Vec::new();
 
     for node in &plan.nodes {
-        if !matches!(node.node_type, PlanNodeType::HashAggregate | PlanNodeType::GroupAggregate) {
+        if !matches!(
+            node.node_type,
+            PlanNodeType::HashAggregate | PlanNodeType::GroupAggregate
+        ) {
             continue;
         }
 
@@ -345,7 +344,8 @@ fn diagnose_aggregations(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
                     node.actual_rows, agg_time
                 ),
                 affected_tables: vec![],
-                suggested_approach: "Consider pre-aggregation or index on GROUP BY columns".to_string(),
+                suggested_approach: "Consider pre-aggregation or index on GROUP BY columns"
+                    .to_string(),
             });
         }
     }
@@ -353,12 +353,14 @@ fn diagnose_aggregations(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     problems
 }
 
-/// Check for ineffective index usage
 fn diagnose_ineffective_indexes(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     let mut problems = Vec::new();
 
     for node in &plan.nodes {
-        if !matches!(node.node_type, PlanNodeType::IndexScan | PlanNodeType::BitmapHeapScan) {
+        if !matches!(
+            node.node_type,
+            PlanNodeType::IndexScan | PlanNodeType::BitmapHeapScan
+        ) {
             continue;
         }
 
@@ -373,7 +375,8 @@ fn diagnose_ineffective_indexes(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
                         removed
                     ),
                     affected_tables: node.table_name.iter().cloned().collect(),
-                    suggested_approach: "Use a more selective composite index or partial index".to_string(),
+                    suggested_approach:
+                        "Use a more selective composite index or partial index".to_string(),
                 });
             }
         }
@@ -382,7 +385,6 @@ fn diagnose_ineffective_indexes(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     problems
 }
 
-/// Check for bad join order
 fn diagnose_bad_join_order(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     let mut problems = Vec::new();
 
@@ -396,7 +398,8 @@ fn diagnose_bad_join_order(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
                     node.loops
                 ),
                 affected_tables: vec![],
-                suggested_approach: "Consider rewriting JOIN order or adding index to enable hash join".to_string(),
+                suggested_approach:
+                    "Consider rewriting JOIN order or adding index to enable hash join".to_string(),
             });
         }
     }
@@ -404,7 +407,6 @@ fn diagnose_bad_join_order(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     problems
 }
 
-/// Check for too many rows being processed
 fn diagnose_too_many_rows(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     let mut problems = Vec::new();
 
@@ -418,7 +420,8 @@ fn diagnose_too_many_rows(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
                     node.actual_rows
                 ),
                 affected_tables: vec![],
-                suggested_approach: "Add LIMIT clause or more restrictive WHERE conditions".to_string(),
+                suggested_approach: "Add LIMIT clause or more restrictive WHERE conditions"
+                    .to_string(),
             });
         }
     }
@@ -426,7 +429,6 @@ fn diagnose_too_many_rows(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     problems
 }
 
-/// Check for missing statistics (estimated vs actual rows way off)
 fn diagnose_missing_statistics(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     for node in &plan.nodes {
         if node.estimated_rows > 0.0 && node.actual_rows > 0 {
@@ -440,7 +442,8 @@ fn diagnose_missing_statistics(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
                         node.node_type, node.estimated_rows, node.actual_rows, ratio
                     ),
                     affected_tables: node.table_name.iter().cloned().collect(),
-                    suggested_approach: "Run ANALYZE on affected tables to update statistics".to_string(),
+                    suggested_approach: "Run ANALYZE on affected tables to update statistics"
+                        .to_string(),
                 }];
             }
         }
@@ -448,7 +451,6 @@ fn diagnose_missing_statistics(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     vec![]
 }
 
-/// Diagnose problems from a parsed plan
 pub fn diagnose_problems(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     let mut problems = Vec::new();
 
@@ -462,7 +464,6 @@ pub fn diagnose_problems(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
     problems.extend(diagnose_too_many_rows(plan));
     problems.extend(diagnose_missing_statistics(plan));
 
-    // If no specific problems found but query is slow, add generic diagnosis
     if problems.is_empty() && plan.total_time_ms > 100.0 {
         problems.push(ProblemDiagnosis {
             category: OptimizationCategory::Unknown,
@@ -476,34 +477,35 @@ pub fn diagnose_problems(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
         });
     }
 
-    // Sort by severity
     problems.sort_by(|a, b| b.severity.partial_cmp(&a.severity).unwrap());
     problems
 }
 
-/// Generate a concise bottleneck summary for the LLM
 pub fn generate_bottleneck_summary(plan: &ParsedPlan) -> String {
     let mut summary = String::new();
 
     summary.push_str("QUERY PLAN ANALYSIS:\n");
-    summary.push_str(&format!("  Total Time: {:.2}ms (Planning: {:.2}ms, Execution: {:.2}ms)\n",
-        plan.total_time_ms, plan.planning_time_ms, plan.execution_time_ms));
+    summary.push_str(&format!(
+        "  Total Time: {:.2}ms (Planning: {:.2}ms, Execution: {:.2}ms)\n",
+        plan.total_time_ms, plan.planning_time_ms, plan.execution_time_ms
+    ));
 
-    // Check for large sequential scans
     let large_seq_scans = plan.has_seq_scan_on_large_table(1000);
     if !large_seq_scans.is_empty() {
-        summary.push_str(&format!("\n  WARNING: {} sequential scan(s) on large tables detected!\n",
-            large_seq_scans.len()));
+        summary.push_str(&format!(
+            "\n  WARNING: {} sequential scan(s) on large tables detected!\n",
+            large_seq_scans.len()
+        ));
     }
 
-    // Check for high filter ratios
     let high_filter_nodes = plan.has_high_filter_ratio(0.5);
     if !high_filter_nodes.is_empty() {
-        summary.push_str(&format!("  WARNING: {} node(s) with high filter ratio (>50% rows discarded)\n",
-            high_filter_nodes.len()));
+        summary.push_str(&format!(
+            "  WARNING: {} node(s) with high filter ratio (>50% rows discarded)\n",
+            high_filter_nodes.len()
+        ));
     }
 
-    // Top 3 most expensive nodes
     let bottlenecks = plan.get_bottlenecks(3);
     if !bottlenecks.is_empty() {
         summary.push_str("\nTOP BOTTLENECKS:\n");
@@ -519,8 +521,15 @@ pub fn generate_bottleneck_summary(plan: &ParsedPlan) -> String {
 
             if let Some(removed) = node.rows_removed_by_filter {
                 let total = node.actual_rows + removed;
-                let ratio = if total > 0 { (removed as f64 / total as f64) * 100.0 } else { 0.0 };
-                summary.push_str(&format!(" [filtered {} rows, {:.1}% discarded]", removed, ratio));
+                let ratio = if total > 0 {
+                    (removed as f64 / total as f64) * 100.0
+                } else {
+                    0.0
+                };
+                summary.push_str(&format!(
+                    " [filtered {} rows, {:.1}% discarded]",
+                    removed, ratio
+                ));
             }
             summary.push('\n');
 
@@ -533,8 +542,10 @@ pub fn generate_bottleneck_summary(plan: &ParsedPlan) -> String {
         }
     }
 
-    // Also explicitly highlight any seq scans in joins
-    let seq_scan_in_joins: Vec<_> = plan.nodes.iter().enumerate()
+    let seq_scan_in_joins: Vec<_> = plan
+        .nodes
+        .iter()
+        .enumerate()
         .filter(|(_, n)| n.node_type == PlanNodeType::SeqScan && n.actual_rows > 10000)
         .collect();
 
@@ -544,13 +555,15 @@ pub fn generate_bottleneck_summary(plan: &ParsedPlan) -> String {
             let table = node.table_name.as_deref().unwrap_or("unknown");
             summary.push_str(&format!("  - Seq Scan on {} ({} rows)\n", table, node.actual_rows));
 
-            // Find parent join condition
             for parent_idx in (0..idx).rev() {
                 let parent = &plan.nodes[parent_idx];
                 if parent.depth < node.depth {
                     if let Some(ref cond) = parent.join_condition {
                         summary.push_str(&format!("    Join Cond: {}\n", cond));
-                        summary.push_str(&format!("    SUGGESTION: Add index on join column for table '{}'\n", table));
+                        summary.push_str(&format!(
+                            "    SUGGESTION: Add index on join column for table '{}'\n",
+                            table
+                        ));
                     }
                     break;
                 }

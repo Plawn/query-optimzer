@@ -1,12 +1,6 @@
-use anyhow::Result;
-use async_openai::{config::AzureConfig, Client};
 use serde::{Deserialize, Serialize};
-use sqlx::postgres::PgPoolOptions;
-use sqlx::PgPool;
-use std::collections::HashMap;
-use std::env;
 
-use crate::config::AppConfig;
+use crate::config::SqlConfig;
 
 // --- Schema Types ---
 
@@ -16,18 +10,18 @@ pub struct ColumnStats {
     pub data_type: String,
     pub is_nullable: bool,
     pub null_fraction: f64,
-    pub n_distinct: f64, // negative = fraction of rows, positive = actual count
+    pub n_distinct: f64,
     pub most_common_vals: Option<String>,
-    pub correlation: Option<f64>, // physical vs logical ordering correlation
+    pub correlation: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IndexStats {
     pub index_name: String,
     pub index_def: String,
-    pub idx_scan: i64,      // number of index scans
-    pub idx_tup_read: i64,  // tuples read via index
-    pub idx_tup_fetch: i64, // tuples fetched via index
+    pub idx_scan: i64,
+    pub idx_tup_read: i64,
+    pub idx_tup_fetch: i64,
     pub size_bytes: i64,
 }
 
@@ -42,7 +36,7 @@ pub struct ForeignKey {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TableConstraint {
     pub constraint_name: String,
-    pub constraint_type: String, // PRIMARY KEY, UNIQUE, CHECK
+    pub constraint_type: String,
     pub definition: String,
 }
 
@@ -57,7 +51,7 @@ pub struct TableSchema {
     pub constraints: Vec<TableConstraint>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct EnrichedSchema {
     pub tables: Vec<TableSchema>,
 }
@@ -67,13 +61,13 @@ impl EnrichedSchema {
         let mut output = String::from("DATABASE SCHEMA:\n\n");
 
         for table in &self.tables {
-            output.push_str(&format!("TABLE: {} (Rows: ~{}, Size: {} MB)\n",
+            output.push_str(&format!(
+                "TABLE: {} (Rows: ~{}, Size: {} MB)\n",
                 table.table_name,
                 table.row_estimate,
                 table.total_size_bytes / 1024 / 1024
             ));
 
-            // Columns with stats
             output.push_str("  Columns:\n");
             for col in &table.columns {
                 let nullable = if col.is_nullable { "NULL" } else { "NOT NULL" };
@@ -87,12 +81,12 @@ impl EnrichedSchema {
                 } else {
                     String::new()
                 };
-                output.push_str(&format!("    - {} {} {} ({}{}))\n",
+                output.push_str(&format!(
+                    "    - {} {} {} ({}{}))\n",
                     col.column_name, col.data_type, nullable, distinct, null_pct
                 ));
             }
 
-            // Indexes with usage stats
             if !table.indexes.is_empty() {
                 output.push_str("  Indexes:\n");
                 for idx in &table.indexes {
@@ -101,27 +95,28 @@ impl EnrichedSchema {
                     } else {
                         "UNUSED".to_string()
                     };
-                    output.push_str(&format!("    - {} [{}]\n      {}\n",
+                    output.push_str(&format!(
+                        "    - {} [{}]\n      {}\n",
                         idx.index_name, usage, idx.index_def
                     ));
                 }
             }
 
-            // Foreign keys
             if !table.foreign_keys.is_empty() {
                 output.push_str("  Foreign Keys:\n");
                 for fk in &table.foreign_keys {
-                    output.push_str(&format!("    - {}.{} -> {}.{}\n",
+                    output.push_str(&format!(
+                        "    - {}.{} -> {}.{}\n",
                         table.table_name, fk.column_name, fk.foreign_table, fk.foreign_column
                     ));
                 }
             }
 
-            // Constraints
             if !table.constraints.is_empty() {
                 output.push_str("  Constraints:\n");
                 for c in &table.constraints {
-                    output.push_str(&format!("    - {} ({}): {}\n",
+                    output.push_str(&format!(
+                        "    - {} ({}): {}\n",
                         c.constraint_name, c.constraint_type, c.definition
                     ));
                 }
@@ -232,13 +227,15 @@ impl ParsedPlan {
     }
 
     pub fn has_seq_scan_on_large_table(&self, threshold_rows: i64) -> Vec<&PlanNode> {
-        self.nodes.iter()
+        self.nodes
+            .iter()
             .filter(|n| n.node_type == PlanNodeType::SeqScan && n.actual_rows > threshold_rows)
             .collect()
     }
 
     pub fn has_high_filter_ratio(&self, threshold: f64) -> Vec<&PlanNode> {
-        self.nodes.iter()
+        self.nodes
+            .iter()
             .filter(|n| {
                 if let Some(removed) = n.rows_removed_by_filter {
                     let total = n.actual_rows + removed;
@@ -271,7 +268,7 @@ pub enum OptimizationCategory {
 #[derive(Debug, Clone, Serialize)]
 pub struct ProblemDiagnosis {
     pub category: OptimizationCategory,
-    pub severity: f64, // 0.0 - 1.0
+    pub severity: f64,
     pub description: String,
     pub affected_tables: Vec<String>,
     pub suggested_approach: String,
@@ -294,209 +291,68 @@ pub enum OptimizationType {
     Other(String),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OptimizationAttempt {
-    pub optimization_type: OptimizationType,
-    pub description: String,
-    pub improvement_pct: f64,
-    pub success: bool,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct OptimizationHistory {
-    pub attempts: Vec<OptimizationAttempt>,
-    pub successful_types: HashMap<OptimizationType, Vec<f64>>, // type -> improvements
-    pub failed_types: HashMap<OptimizationType, usize>,
-}
-
-impl OptimizationHistory {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn record(&mut self, attempt: OptimizationAttempt) {
-        if attempt.success && attempt.improvement_pct > 0.0 {
-            self.successful_types
-                .entry(attempt.optimization_type.clone())
-                .or_default()
-                .push(attempt.improvement_pct);
-        } else {
-            *self.failed_types
-                .entry(attempt.optimization_type.clone())
-                .or_default() += 1;
+impl std::fmt::Display for OptimizationType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            OptimizationType::AddIndex => write!(f, "AddIndex"),
+            OptimizationType::AddCoveringIndex => write!(f, "AddCoveringIndex"),
+            OptimizationType::AddCompositeIndex => write!(f, "AddCompositeIndex"),
+            OptimizationType::AddPartialIndex => write!(f, "AddPartialIndex"),
+            OptimizationType::RewriteSubquery => write!(f, "RewriteSubquery"),
+            OptimizationType::RewriteJoin => write!(f, "RewriteJoin"),
+            OptimizationType::AddMaterialization => write!(f, "AddMaterialization"),
+            OptimizationType::ChangeJoinOrder => write!(f, "ChangeJoinOrder"),
+            OptimizationType::AddLimit => write!(f, "AddLimit"),
+            OptimizationType::UseExists => write!(f, "UseExists"),
+            OptimizationType::Other(s) => write!(f, "{}", s),
         }
-        self.attempts.push(attempt);
-    }
-
-    pub fn get_best_strategies(&self) -> Vec<(OptimizationType, f64)> {
-        let mut results: Vec<_> = self.successful_types.iter()
-            .map(|(t, improvements)| {
-                let avg = improvements.iter().sum::<f64>() / improvements.len() as f64;
-                (t.clone(), avg)
-            })
-            .collect();
-        results.sort_by(|a, b| b.1.total_cmp(&a.1));
-        results
-    }
-
-    pub fn should_skip(&self, opt_type: &OptimizationType) -> bool {
-        // Skip if failed more than 3 times without success
-        let failures = self.failed_types.get(opt_type).unwrap_or(&0);
-        let successes = self.successful_types.get(opt_type).map(|v| v.len()).unwrap_or(0);
-        *failures > 3 && successes == 0
-    }
-
-    pub fn to_llm_context(&self) -> String {
-        let mut output = String::new();
-
-        if !self.successful_types.is_empty() {
-            output.push_str("SUCCESSFUL STRATEGIES:\n");
-            for (opt_type, improvements) in self.get_best_strategies().iter().take(5) {
-                output.push_str(&format!("  - {:?}: avg {:.1}% improvement\n", opt_type, improvements));
-            }
-        }
-
-        if !self.failed_types.is_empty() {
-            output.push_str("AVOID (repeatedly failed):\n");
-            for (opt_type, count) in &self.failed_types {
-                if *count > 1 {
-                    output.push_str(&format!("  - {:?}: failed {} times\n", opt_type, count));
-                }
-            }
-        }
-
-        output
     }
 }
 
-// --- Strategy Adjustment ---
+// --- SQL Optimization Phase ---
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub enum OptimizationPhase {
-    IndexFocused,      // Start with index optimizations
-    QueryRewrite,      // Move to query restructuring
-    Combined,          // Try combinations
-    Aggressive,        // Try more exotic optimizations
+pub enum SqlPhase {
+    IndexFocused,
+    QueryRewrite,
+    Combined,
+    Aggressive,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OptimizationStrategy {
-    pub phase: OptimizationPhase,
-    pub rounds_in_phase: usize,
-    pub rounds_without_improvement: usize,
-    pub best_improvement_pct: f64,
-}
-
-impl Default for OptimizationStrategy {
-    fn default() -> Self {
-        Self {
-            phase: OptimizationPhase::IndexFocused,
-            rounds_in_phase: 0,
-            rounds_without_improvement: 0,
-            best_improvement_pct: 0.0,
-        }
-    }
-}
-
-impl OptimizationStrategy {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn update(&mut self, improvement: Option<f64>) {
-        self.rounds_in_phase += 1;
-
-        if let Some(imp) = improvement {
-            if imp > self.best_improvement_pct {
-                self.best_improvement_pct = imp;
-                self.rounds_without_improvement = 0;
-            } else {
-                self.rounds_without_improvement += 1;
-            }
-        } else {
-            self.rounds_without_improvement += 1;
-        }
-
-        // Transition phases based on progress
-        if self.rounds_without_improvement >= 2 {
-            self.phase = match self.phase {
-                OptimizationPhase::IndexFocused => OptimizationPhase::QueryRewrite,
-                OptimizationPhase::QueryRewrite => OptimizationPhase::Combined,
-                OptimizationPhase::Combined => OptimizationPhase::Aggressive,
-                OptimizationPhase::Aggressive => OptimizationPhase::Aggressive,
-            };
-            self.rounds_in_phase = 0;
-            self.rounds_without_improvement = 0;
-        }
-    }
-
+impl SqlPhase {
     pub fn get_phase_guidance(&self) -> &'static str {
-        match self.phase {
-            OptimizationPhase::IndexFocused =>
-                "Focus on INDEX optimizations: composite indexes, covering indexes, partial indexes.",
-            OptimizationPhase::QueryRewrite =>
-                "Focus on QUERY REWRITES: subquery to JOIN, EXISTS vs IN, CTE optimization.",
-            OptimizationPhase::Combined =>
-                "Combine BOTH index and query changes. Try the best performing strategies together.",
-            OptimizationPhase::Aggressive =>
-                "Try AGGRESSIVE changes: denormalization hints, materialized expressions, major restructuring.",
+        match self {
+            SqlPhase::IndexFocused => {
+                "Focus on INDEX optimizations: composite indexes, covering indexes, partial indexes."
+            }
+            SqlPhase::QueryRewrite => {
+                "Focus on QUERY REWRITES: subquery to JOIN, EXISTS vs IN, CTE optimization."
+            }
+            SqlPhase::Combined => {
+                "Combine BOTH index and query changes. Try the best performing strategies together."
+            }
+            SqlPhase::Aggressive => {
+                "Try AGGRESSIVE changes: denormalization hints, materialized expressions, major restructuring."
+            }
         }
     }
 }
 
-// --- Original Types ---
+// --- Benchmark Metrics ---
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct BenchmarkMetrics {
+pub struct SqlMetrics {
     pub average_time_ms: f64,
     pub min_time_ms: f64,
     pub max_time_ms: f64,
     pub execution_plan: String,
     pub parsed_plan: Option<ParsedPlan>,
     pub rows_returned: i64,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub enum FailureReason {
-    None,
-    Syntax(String),
-    Logic(String),
-    Runtime(String),
-    HypotheticalReject,
-    Timeout,
-}
-
-impl std::fmt::Display for FailureReason {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            FailureReason::None => write!(f, "Success"),
-            FailureReason::Syntax(s) => write!(f, "Syntax Error: {}", s),
-            FailureReason::Logic(s) => write!(f, "Logic Error: {}", s),
-            FailureReason::Runtime(s) => write!(f, "Runtime Error: {}", s),
-            FailureReason::HypotheticalReject => write!(f, "Planner Rejected Index (HypoPG)"),
-            FailureReason::Timeout => write!(f, "Query Timeout"),
-        }
-    }
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct CandidateResult {
-    pub id: usize,
-    pub name: String,
-    pub analysis: String,
     pub sql: String,
     pub indexes: Vec<String>,
-    pub metrics: Option<BenchmarkMetrics>,
-    pub is_valid: bool,
-    pub failure_reason: FailureReason,
-    pub improvement_pct: Option<f64>,
-    pub optimization_type: Option<OptimizationType>,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct LlmProposal {
-    pub candidates: Vec<LlmCandidate>,
-}
+// --- SQL Candidate ---
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct LlmCandidate {
@@ -509,38 +365,23 @@ pub struct LlmCandidate {
     pub optimization_type: Option<String>,
 }
 
-pub struct AppContext {
-    pub pool: PgPool,
-    pub llm_client: Client<AzureConfig>,
-    pub config: AppConfig,
+#[derive(Debug, Deserialize)]
+pub struct LlmProposal {
+    pub candidates: Vec<LlmCandidate>,
 }
 
-impl AppContext {
-    /// Create the application context with database pool and LLM client.
-    pub async fn new(config: AppConfig) -> Result<Self> {
-        use anyhow::Context;
+// --- SQL Domain State ---
 
-        let pool = PgPoolOptions::new()
-            .max_connections(5)
-            .connect(&config.database_url)
-            .await?;
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SqlState {
+    pub schema: Option<EnrichedSchema>,
+    pub baseline_targets: Option<(i64, i64)>,
+}
 
-        let azure_config = AzureConfig::new()
-            .with_api_base(
-                env::var("AZURE_OPENAI_ENDPOINT").context("AZURE_OPENAI_ENDPOINT not set")?,
-            )
-            .with_api_version("2024-02-15-preview")
-            .with_deployment_id(
-                env::var("AZURE_DEPLOYMENT_ID").context("AZURE_DEPLOYMENT_ID not set")?,
-            )
-            .with_api_key(
-                env::var("AZURE_OPENAI_API_KEY").context("AZURE_OPENAI_API_KEY not set")?,
-            );
+// --- Context (internal, not part of Domain) ---
 
-        Ok(Self {
-            pool,
-            llm_client: Client::with_config(azure_config),
-            config,
-        })
-    }
+pub struct SqlContext {
+    pub pool: sqlx::PgPool,
+    pub llm_client: async_openai::Client<async_openai::config::AzureConfig>,
+    pub config: SqlConfig,
 }

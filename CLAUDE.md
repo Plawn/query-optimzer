@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-A Rust-based SQL query optimization tool that uses Azure OpenAI to iteratively improve PostgreSQL query performance. It benchmarks queries against a live database, validates semantic correctness via checksums, and generates markdown reports.
+A Rust-based SQL query optimization tool built on a **generic optimization framework**. The project is split into a reusable framework crate and a SQL-specific domain crate, allowing the optimization engine to be reused for other domains (code optimization, prompt optimization, etc.).
 
 ## Build & Run Commands
 
@@ -17,6 +17,12 @@ cargo run
 
 # Run with specific log level
 RUST_LOG=debug cargo run
+
+# Run tests
+cargo test
+
+# Check framework has no SQL deps
+cargo tree -p optimization-framework
 ```
 
 ## Required Environment Variables
@@ -33,90 +39,96 @@ Edit `config.yaml` to configure:
 - `database_url` - PostgreSQL connection string
 - `query` - The SQL query to optimize
 - `warmup_runs` - Warmup iterations before measuring (default: 2)
-- `measure_runs` - Measurement iterations (default: 5)
-- `max_rounds` - Maximum optimization rounds (default: 5)
+- `measure_runs` - Measurement iterations (default: 7)
+- `max_rounds` - Maximum optimization rounds (default: 7)
 - `bench_timeout_sec` - Query timeout in seconds (default: 30)
 - `use_hypopg` - Enable HypoPG hypothetical index testing (default: false)
 
 ## Architecture
 
-Library + binary Rust application. The core logic lives in `lib.rs` as a reusable library, and `main.rs` is a thin CLI wrapper.
+Cargo workspace with 3 targets: a generic framework crate, a SQL domain crate, and a CLI binary.
 
 ```
-src/
-├── lib.rs                    # Library entry point and public API re-exports
-├── main.rs                   # CLI binary (uses the library)
-├── session/
-│   ├── mod.rs               # Session, SessionStatus, OptimizationState, SessionId
-│   ├── store.rs             # SessionStore trait (async persistence abstraction)
-│   └── memory.rs            # InMemorySessionStore implementation
-├── optimizer/
-│   ├── mod.rs               # Module re-exports
-│   ├── engine.rs            # OptimizationEngine - main API:
-│   │                        #   - start() - create session, collect schema, run baseline
-│   │                        #   - run_round() - execute one optimization round
-│   │                        #   - run_to_completion() - run all rounds with cancellation support
-│   │                        #   - cancel(), pause(), resume() - session control
-│   │                        #   - generate_report() - markdown report from session state
-│   └── progress.rs          # ProgressCallback trait, NoopProgress, OptimizationEngineResult
-├── config.rs                # AppConfig struct and defaults
-├── types.rs                 # Data structures (all Serialize/Deserialize):
-│                            #   - Schema types (ColumnStats, IndexStats, ForeignKey, etc.)
-│                            #   - EXPLAIN types (ParsedPlan, PlanNode, PlanNodeType)
-│                            #   - Problem diagnosis (OptimizationCategory, ProblemDiagnosis)
-│                            #   - Optimization tracking (OptimizationHistory, OptimizationStrategy)
-│                            #   - Core types (BenchmarkMetrics, CandidateResult, LlmCandidate)
-├── db.rs                    # Database operations:
-│                            #   - get_enriched_schema() - collects column stats, index usage, FKs, constraints
-│                            #   - get_query_plan() - EXPLAIN ANALYZE
-│                            #   - get_checksum() - semantic validation
-│                            #   - check_hypothetical_utility() - HypoPG integration
-├── explain_parser.rs        # EXPLAIN plan parsing:
-│                            #   - parse_explain_text() - extracts PlanNodes with costs/rows
-│                            #   - diagnose_problems() - identifies bottlenecks
-│                            #   - generate_bottleneck_summary() - LLM-friendly analysis
-├── benchmark.rs             # Benchmark engine - executes queries, validates results, measures timing
-├── llm.rs                   # Azure OpenAI integration:
-│                            #   - generate_candidates() - main optimization suggestions
-│                            #   - generate_incremental_candidates() - isolated single-change tests
-│                            #   - generate_combined_candidates() - combines successful strategies
-├── report.rs                # Markdown report generation
-└── utils.rs                 # Utilities (JSON extraction, SQL cleaning, table name parsing)
+sql-optimizer/                      (workspace root)
+├── Cargo.toml                      (workspace + [[bin]])
+├── config.yaml
+├── crates/
+│   ├── optimization-framework/     (generic framework, 0 SQL deps)
+│   │   ├── Cargo.toml
+│   │   └── src/
+│   │       ├── lib.rs              # Re-exports
+│   │       ├── domain.rs           # Domain trait with associated types + RoundContext
+│   │       ├── engine.rs           # OptimizationEngine<D, S> - generic engine
+│   │       ├── session/
+│   │       │   ├── mod.rs          # Session<D>, OptimizationState<D>, SessionStatus
+│   │       │   ├── store.rs        # SessionStore<D> trait
+│   │       │   └── memory.rs       # InMemorySessionStore<D>
+│   │       ├── progress.rs         # ProgressCallback<D>, EngineResult<D>, NoopProgress
+│   │       ├── strategy.rs         # Strategy<P> with phase transitions
+│   │       ├── history.rs          # OptimizationHistory (String-keyed)
+│   │       └── types.rs            # EvalResult<M>, FailureReason
+│   │
+│   └── sql-optimizer/              (SQL domain)
+│       ├── Cargo.toml
+│       └── src/
+│           ├── lib.rs              # Re-exports + framework re-exports
+│           ├── domain.rs           # SqlDomain implementing Domain trait
+│           ├── config.rs           # SqlConfig (database_url, query, etc.)
+│           ├── progress.rs         # ConsoleProgress for CLI
+│           ├── types.rs            # SQL types: EnrichedSchema, SqlMetrics, LlmCandidate,
+│           │                       #   SqlPhase, SqlState, SqlContext, PlanNode, etc.
+│           ├── benchmark.rs        # SQL benchmarking (transactions, checksums, timing)
+│           ├── llm.rs              # Azure OpenAI prompt engineering
+│           ├── db.rs               # PostgreSQL operations (schema, EXPLAIN, checksums)
+│           ├── explain_parser.rs   # EXPLAIN plan parsing + problem diagnosis
+│           ├── report.rs           # Markdown report generation
+│           └── utils.rs            # JSON extraction, SQL cleaning, table parsing
+│
+└── src/
+    └── main.rs                     (CLI binary)
 ```
 
-## Optimization Strategy
+## Domain Trait (Framework Core)
 
-The optimizer uses a phased approach:
+The `Domain` trait defines the interface for any optimization domain:
 
-1. **IndexFocused** - Start with index optimizations (composite, covering, partial)
-2. **QueryRewrite** - Move to query restructuring (subquery→JOIN, EXISTS vs IN)
-3. **Combined** - Combine successful strategies together
-4. **Aggressive** - Try more exotic optimizations
+```rust
+#[async_trait]
+pub trait Domain: Send + Sync + 'static {
+    type Config: Clone + Serialize + DeserializeOwned + Send + Sync + Debug;
+    type State: Clone + Serialize + DeserializeOwned + Send + Sync + Debug + Default;
+    type Candidate: Clone + Serialize + DeserializeOwned + Send + Sync + Debug;
+    type Metrics: Clone + Serialize + DeserializeOwned + Send + Sync + Debug;
+    type Phase: Clone + Serialize + DeserializeOwned + Send + Sync + Debug + PartialEq;
 
-Strategy automatically transitions after 2 rounds without improvement.
-
-## Key Features
-
-- **Enriched Schema Context**: Collects column cardinality, null percentages, index usage stats, foreign keys, and constraints
-- **EXPLAIN Parsing**: Extracts costs, actual times, rows, and identifies specific bottleneck nodes
-- **Problem Diagnosis**: Categorizes issues (MissingIndex, HighFilterRatio, ExpensiveSort, etc.)
-- **Few-Shot Examples**: Includes optimization patterns in LLM prompts
-- **Optimization History**: Tracks successful/failed strategies to guide future attempts
-- **Incremental Testing**: Tests isolated changes to identify which optimizations work
-- **Semantic Validation**: Verifies optimized queries return identical results via checksum
+    async fn initialize(&self, config: &Self::Config)
+        -> Result<(Self::State, EvalResult<Self::Metrics>)>;
+    async fn generate_candidates(&self, ctx: &RoundContext<'_, Self>)
+        -> Result<Vec<Self::Candidate>>;
+    async fn evaluate(&self, config: &Self::Config, state: &Self::State,
+                      candidate: &Self::Candidate, baseline_metric: f64,
+                      attempt_id: usize) -> Result<EvalResult<Self::Metrics>>;
+    fn generate_report(&self, ...) -> Result<String>;
+    fn primary_metric(metrics: &Self::Metrics) -> f64;
+    fn initial_phase(&self) -> Self::Phase;
+    fn next_phase(&self, current: &Self::Phase) -> Option<Self::Phase>;
+    fn max_rounds(&self, config: &Self::Config) -> usize;
+    fn min_improvement_threshold(&self, config: &Self::Config) -> f64;
+    fn candidate_info(candidate: &Self::Candidate) -> (String, Option<String>);
+}
+```
 
 ## Library Usage
 
-The crate is both a library (`sql_optimizer`) and a binary (`sql-optimizer`).
-
 ```rust
 use sql_optimizer::{
-    AppConfig, OptimizationEngine, InMemorySessionStore, ProgressCallback,
+    SqlConfig, SqlDomain, OptimizationEngine, InMemorySessionStore, ProgressCallback,
 };
 
-// 1. Create engine with a session store, DB pool, and LLM client
+// 1. Create domain + engine
+let domain = SqlDomain::new(pool, llm_client);
 let store = InMemorySessionStore::new();
-let engine = OptimizationEngine::new(store, pool, llm_client);
+let engine = OptimizationEngine::new(domain, store);
 
 // 2. Start a session (collects schema + runs baseline)
 let session_id = engine.start(config, None).await?;
@@ -128,22 +140,35 @@ let result = engine.run_to_completion(&session_id, None, None).await?;
 let report = engine.generate_report(&session_id).await?;
 ```
 
-For web integration, use `Arc<OptimizationEngine>` and spawn background tasks with `CancellationToken` support.
+## Optimization Strategy
+
+The optimizer uses a phased approach (defined in `SqlPhase`):
+
+1. **IndexFocused** - Start with index optimizations (composite, covering, partial)
+2. **QueryRewrite** - Move to query restructuring (subquery->JOIN, EXISTS vs IN)
+3. **Combined** - Combine successful strategies together
+4. **Aggressive** - Try more exotic optimizations
+
+Strategy automatically transitions after 2 rounds without improvement.
 
 ## Key Dependencies
 
+### Framework (`optimization-framework`)
+- `tokio`, `tokio-util` - Async runtime + CancellationToken
+- `serde`, `serde_json` - Serialization
+- `async-trait` - Async trait support
+- `anyhow` - Error handling
+- `chrono` - Timestamps
+- `uuid` - Session IDs
+- `tracing` - Structured logging
+
+### SQL Domain (`sql-optimizer`)
+- All framework deps plus:
 - `sqlx` - Async PostgreSQL driver
-- `sqlparser` - SQL AST parsing for table extraction
+- `sqlparser` - SQL AST parsing
 - `sqlformat` - SQL pretty-printing
 - `async-openai` - Azure OpenAI client
-- `tokio` - Async runtime
-- `tokio-util` - CancellationToken for cooperative cancellation
-- `async-trait` - Async trait support for SessionStore
-- `uuid` - Session ID generation
-- `chrono` - Timestamps with serde support
-- `tracing` - Structured logging
-- `once_cell` - Lazy static initialization
-- `regex` - EXPLAIN plan parsing
+- `regex`, `once_cell` - EXPLAIN plan parsing
 
 ## Development Guidelines
 
@@ -152,7 +177,12 @@ When proposing updates or upgrades to the codebase, always run `cargo run` with 
 - No regressions in optimization quality
 - LLM prompts produce correct index/query suggestions
 
+## Implementing a New Domain
+
+See `crates/optimization-framework/TUTORIAL.md` for a step-by-step guide on implementing a new optimization domain. It covers all 5 associated types, each `Domain` trait method, common pitfalls, and references the SQL implementation as a concrete example.
+
 ## Notes
 
 - All optimization attempts run inside rolled-back transactions to avoid side effects
 - The `edition = "2024"` in Cargo.toml requires Rust nightly or recent stable
+- The framework crate has **zero** SQL/LLM dependencies - verify with `cargo tree -p optimization-framework`

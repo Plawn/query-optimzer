@@ -34,8 +34,23 @@ database_url: ""
 #     order by c.f_count desc
 
 query: |
-  select max(m.date) as msg_date, c.id, m.content
-  from message m
-  join conversation c on c.id = m.conversation_id
-  group by c.id, m.content
-  limit 10
+  SELECT
+    count(*) AS c,
+    sentiment AS feeling
+  FROM
+    (
+      SELECT
+        count(DISTINCT i.feedback_id) AS c,
+        it.sentiment
+      FROM
+        insight i
+        JOIN insight_type it ON i.insight_type_id = it.id
+  where
+        i.project_id = 1401
+        AND i.level = 0
+      GROUP BY
+        i.feedback_id,
+        it.sentiment
+    ) a
+  GROUP BY
+    feeling

@@ -1,4 +1,3 @@
-use anyhow::{anyhow, Result};
 use sqlparser::{
     ast::{SetExpr, Statement, TableFactor},
     dialect::PostgreSqlDialect,
@@ -6,18 +5,8 @@ use sqlparser::{
 };
 use std::collections::HashSet;
 
-pub fn extract_json(content: &str) -> Result<String> {
-    let start = content
-        .find('{')
-        .ok_or_else(|| anyhow!("No JSON start found"))?;
-    let end = content
-        .rfind('}')
-        .ok_or_else(|| anyhow!("No JSON end found"))?;
-    if start >= end {
-        return Err(anyhow!("Malformed JSON boundaries"));
-    }
-    Ok(content[start..=end].to_string())
-}
+// Re-export from llm-utils for backwards compatibility
+pub use llm_utils::extract_json;
 
 pub fn clean_sql(sql: &str) -> String {
     let mut cleaned = sql.trim().to_string();

@@ -3,13 +3,9 @@ use sqlx::{PgPool, Row};
 use std::sync::Arc;
 
 use crate::types::{
-    AppContext, ColumnStats, EnrichedSchema, ForeignKey, IndexStats, TableConstraint, TableSchema,
+    ColumnStats, EnrichedSchema, ForeignKey, IndexStats, SqlContext, TableConstraint, TableSchema,
 };
 use crate::utils::extract_tables_from_sql;
-
-// =============================================================================
-// SQL Query Constants
-// =============================================================================
 
 const TABLE_INFO_SQL: &str = r#"
 SELECT
@@ -80,7 +76,6 @@ WHERE tc.table_name = $1
     AND tc.constraint_type IN ('PRIMARY KEY', 'UNIQUE', 'CHECK')
 "#;
 
-/// Collects enriched schema information including column statistics, index usage, foreign keys, and constraints
 pub async fn get_enriched_schema(pool: &PgPool, query: &str) -> Result<EnrichedSchema> {
     let relevant_tables = extract_tables_from_sql(query);
 
@@ -119,7 +114,6 @@ async fn get_table_schema(pool: &PgPool, table_name: &str) -> Result<Option<Tabl
     let row_estimate: i64 = info.get("row_estimate");
     let total_size_bytes: i64 = info.get("total_size_bytes");
 
-    // Fetch column stats, indexes, foreign keys, and constraints in parallel
     let (columns, indexes, foreign_keys, constraints) = tokio::try_join!(
         get_column_stats(pool, table_name),
         get_index_stats(pool, table_name),
@@ -218,8 +212,6 @@ async fn get_constraints(pool: &PgPool, table_name: &str) -> Result<Vec<TableCon
     Ok(constraints)
 }
 
-// --- Original functions ---
-
 pub async fn get_query_plan(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     sql: &str,
@@ -252,7 +244,7 @@ pub async fn get_checksum(
 }
 
 pub async fn check_hypothetical_utility(
-    ctx: &Arc<AppContext>,
+    ctx: &Arc<SqlContext>,
     sql: &str,
     index_def: &str,
 ) -> Result<bool> {

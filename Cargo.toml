@@ -1,32 +1,25 @@
+[workspace]
+members = ["crates/optimization-framework", "crates/llm-utils", "crates/sql-optimizer"]
+
 [package]
-name = "sql-optimizer"
+name = "sql-optimizer-cli"
 version = "0.1.0"
 edition = "2024"
-
-[lib]
-name = "sql_optimizer"
-path = "src/lib.rs"
+description = "CLI tool for LLM-powered SQL query optimization on PostgreSQL"
+readme = "README.md"
 
 [[bin]]
 name = "sql-optimizer"
 path = "src/main.rs"
 
 [dependencies]
+optimization-framework = { path = "crates/optimization-framework" }
+sql-optimizer = { path = "crates/sql-optimizer" }
 tokio = { version = "1", features = ["full"] }
-sqlx = { version = "0.8", features = ["runtime-tokio-native-tls", "postgres", "json"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-serde_yaml = "0.9"
-async-openai = "0.23" # Vérifiez la compatibilité Azure dans la doc
-dotenv = "0.15"
-chrono = { version = "0.4", features = ["serde"] }
 anyhow = "1.0"
-regex = "1.12.2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-sqlparser = "0.48" # NEW: For parsing table names
-sqlformat = "0.2"
-once_cell = "1.19"
-async-trait = "0.1"
-uuid = { version = "1.0", features = ["v4"] }
-tokio-util = "0.7"
+async-openai = "0.23"
+sqlx = { version = "0.8", features = ["runtime-tokio-native-tls", "postgres", "json"] }
+serde_yaml = "0.9"
+dotenv = "0.15"

@@ -1,5 +1,7 @@
 use anyhow::{anyhow, Result};
 use once_cell::sync::Lazy;
+use optimization_framework::types::FailureReason;
+use optimization_framework::EvalResult;
 use regex::Regex;
 use std::sync::Arc;
 use std::time::Instant;
@@ -7,15 +9,11 @@ use tracing::{info, instrument, warn};
 
 use crate::db::{check_hypothetical_utility, get_checksum, get_query_plan};
 use crate::explain_parser::parse_explain_text;
-use crate::types::{
-    AppContext, BenchmarkMetrics, CandidateResult, FailureReason, LlmCandidate, OptimizationType,
-};
+use crate::types::{LlmCandidate, OptimizationType, SqlContext, SqlMetrics};
 use crate::utils::clean_sql;
 
-/// Maximum acceptable variance (%) across parameter variations before warning.
 const PARAM_VARIANCE_WARN_THRESHOLD: f64 = 50.0;
 
-/// Categorize a database error into the appropriate FailureReason
 fn categorize_db_error(err: &str) -> FailureReason {
     if err.contains("syntax") {
         FailureReason::Syntax(err.to_string())
@@ -26,12 +24,10 @@ fn categorize_db_error(err: &str) -> FailureReason {
     }
 }
 
-// Pre-compiled regex for extracting table name from index definition
 static TABLE_FROM_INDEX: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)ON\s+([a-zA-Z0-9_.\x22]+)").unwrap()
 });
 
-/// Parse optimization type from string
 fn parse_optimization_type(s: Option<&str>) -> Option<OptimizationType> {
     match s?.to_lowercase().as_str() {
         "addindex" | "add_index" => Some(OptimizationType::AddIndex),
@@ -50,29 +46,28 @@ fn parse_optimization_type(s: Option<&str>) -> Option<OptimizationType> {
 
 #[instrument(skip(ctx, candidate), fields(candidate = %candidate.name))]
 pub async fn benchmark_candidate(
-    ctx: &Arc<AppContext>,
+    ctx: &Arc<SqlContext>,
     candidate: &LlmCandidate,
     baseline_targets: Option<(i64, i64)>,
     baseline_time: Option<f64>,
     attempt_id: usize,
     timeout_sec: Option<u64>,
-) -> Result<CandidateResult> {
+) -> Result<EvalResult<SqlMetrics>> {
     let timeout = timeout_sec.unwrap_or(ctx.config.bench_timeout_sec);
     let clean_sql_str = clean_sql(&candidate.sql);
 
     let optimization_type = parse_optimization_type(candidate.optimization_type.as_deref());
+    let category = optimization_type.as_ref().map(|t| t.to_string());
 
-    let mut res = CandidateResult {
+    let mut res = EvalResult {
         id: attempt_id,
         name: candidate.name.clone(),
         analysis: candidate.analysis.clone(),
-        sql: clean_sql_str.clone(),
-        indexes: candidate.indexes.clone(),
         metrics: None,
         is_valid: false,
         failure_reason: FailureReason::None,
         improvement_pct: None,
-        optimization_type,
+        category,
     };
 
     // 1. HypoPG Check
@@ -81,7 +76,7 @@ pub async fn benchmark_candidate(
             match check_hypothetical_utility(ctx, &clean_sql_str, idx).await {
                 Ok(used) => {
                     if !used {
-                        res.failure_reason = FailureReason::HypotheticalReject;
+                        res.failure_reason = FailureReason::DomainSpecific("Planner Rejected Index (HypoPG)".to_string());
                         return Ok(res);
                     }
                 }
@@ -110,14 +105,12 @@ pub async fn benchmark_candidate(
             if !err_msg.contains("already exists") && !err_msg.contains("42P07") {
                 res.failure_reason =
                     FailureReason::Runtime(format!("Index Creation Failed: {}", err_msg));
-                // Rollback failed transaction before returning
                 if let Err(e) = tx.rollback().await {
                     warn!("Failed to rollback transaction: {}", e);
                 }
                 return Ok(res);
             }
         }
-        // Try to analyze table for stats update
         if let Some(caps) = TABLE_FROM_INDEX.captures(idx_sql) {
             let _ = sqlx::query(&format!("ANALYZE {}", &caps[1]))
                 .execute(&mut *tx)
@@ -151,7 +144,6 @@ pub async fn benchmark_candidate(
         .await
         .unwrap_or_else(|_| "Plan Failed".into());
 
-    // Parse the plan for analysis
     let parsed_plan = parse_explain_text(&plan);
 
     // Warmup runs
@@ -181,7 +173,6 @@ pub async fn benchmark_candidate(
 
     durations.sort_by(|a, b| a.total_cmp(b));
 
-    // Use trimmed mean (remove min/max outliers) if we have enough samples
     let trimmed_avg = if durations.len() >= 4 {
         let trimmed: Vec<f64> = durations[1..durations.len() - 1].to_vec();
         trimmed.iter().sum::<f64>() / trimmed.len() as f64
@@ -189,14 +180,12 @@ pub async fn benchmark_candidate(
         durations.iter().sum::<f64>() / durations.len() as f64
     };
 
-    // Use median for even more stability
     let median = if durations.len() % 2 == 0 {
         (durations[durations.len() / 2 - 1] + durations[durations.len() / 2]) / 2.0
     } else {
         durations[durations.len() / 2]
     };
 
-    // Use the more conservative of trimmed mean and median
     let stable_time = trimmed_avg.max(median);
 
     if let Some(base_ms) = baseline_time {
@@ -204,20 +193,21 @@ pub async fn benchmark_candidate(
     }
 
     res.is_valid = true;
-    res.metrics = Some(BenchmarkMetrics {
+    res.metrics = Some(SqlMetrics {
         average_time_ms: stable_time,
         min_time_ms: *durations.first().unwrap_or(&0.0),
         max_time_ms: *durations.last().unwrap_or(&0.0),
         execution_plan: plan,
         parsed_plan: Some(parsed_plan),
         rows_returned: cnt,
+        sql: clean_sql_str,
+        indexes: candidate.indexes.clone(),
     });
 
     Ok(res)
 }
 
-/// Run baseline benchmark and return result with baseline targets for validation.
-pub async fn run_baseline(ctx: &Arc<AppContext>) -> Result<(CandidateResult, (i64, i64))> {
+pub async fn run_baseline(ctx: &Arc<SqlContext>) -> Result<(EvalResult<SqlMetrics>, (i64, i64))> {
     info!("Running baseline...");
     let baseline_cand = LlmCandidate {
         name: "Baseline".into(),
@@ -236,7 +226,6 @@ pub async fn run_baseline(ctx: &Arc<AppContext>) -> Result<(CandidateResult, (i6
     let baseline_time = result.metrics.as_ref().unwrap().average_time_ms;
     info!("Baseline: {:.2}ms", baseline_time);
 
-    // Get baseline targets for correctness verification
     let mut tx = ctx.pool.begin().await?;
     let (_, checksum) = get_checksum(&mut tx, &ctx.config.query).await?;
     tx.rollback().await?;
@@ -245,13 +234,10 @@ pub async fn run_baseline(ctx: &Arc<AppContext>) -> Result<(CandidateResult, (i6
     Ok((result, baseline_targets))
 }
 
-
-/// Check if query contains $N parameter placeholders.
 fn has_param_placeholders(sql: &str) -> bool {
     sql.contains("$1")
 }
 
-/// Substitute $1, $2, etc. with provided parameter values.
 fn substitute_params(sql: &str, params: &[String]) -> String {
     let mut result = sql.to_string();
     for (i, param) in params.iter().enumerate() {
@@ -261,32 +247,29 @@ fn substitute_params(sql: &str, params: &[String]) -> String {
     result
 }
 
-/// Test query stability with parameter variations.
-/// Only runs if:
-/// 1. Query contains $N placeholders
-/// 2. param_variations is configured in config.yaml
-pub async fn test_parameter_variations(ctx: &Arc<AppContext>, best_result: &CandidateResult) {
-    if best_result.name == "Baseline" {
+pub async fn test_parameter_variations(ctx: &Arc<SqlContext>, best_sql: &str) {
+    if best_sql == ctx.config.query {
         return;
     }
 
-    // Skip if no parameter placeholders in query
-    if !has_param_placeholders(&best_result.sql) {
+    if !has_param_placeholders(best_sql) {
         return;
     }
 
-    // Skip if no variations configured
     if ctx.config.param_variations.is_empty() {
         info!("Skipping parameter variation test (no param_variations configured)");
         return;
     }
 
-    info!("Testing query stability with {} parameter variations...", ctx.config.param_variations.len());
+    info!(
+        "Testing query stability with {} parameter variations...",
+        ctx.config.param_variations.len()
+    );
 
     let mut times: Vec<f64> = Vec::new();
 
     for (i, params) in ctx.config.param_variations.iter().enumerate() {
-        let varied_sql = substitute_params(&best_result.sql, params);
+        let varied_sql = substitute_params(best_sql, params);
 
         let mut tx = match ctx.pool.begin().await {
             Ok(tx) => tx,
