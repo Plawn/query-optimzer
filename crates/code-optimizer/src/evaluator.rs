@@ -1,7 +1,8 @@
 use anyhow::{Result, Context};
 use async_trait::async_trait;
 use regex::Regex;
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::process::Command;
 use tracing::{debug, info, warn};
@@ -150,7 +151,7 @@ impl Evaluator for StaticAnalysisEvaluator {
     async fn evaluate(
         &self,
         workdir: &Path,
-        _target_files: &[String],
+        target_files: &[String],
         current_diff: &str,
     ) -> Result<CodeMetrics> {
         let mut tool_results = Vec::new();
@@ -167,7 +168,10 @@ impl Evaluator for StaticAnalysisEvaluator {
             }
         }
 
-        let issues = self.parse_issues(&tool_results, &succeeded_cmds);
+        let mut issues = self.parse_issues(&tool_results, &succeeded_cmds);
+        normalize_issue_files(workdir, &mut issues);
+        let issues = filter_issues_to_targets(issues, workdir, target_files);
+        let issues = dedup_issues(issues);
         let breakdown = IssueSeverityBreakdown::from_issues(&issues);
         let issue_count = breakdown.weighted_count();
         let quality_score = (100.0 - issue_count * 2.0).max(0.0).min(100.0);
@@ -221,13 +225,17 @@ impl Evaluator for LlmAuditEvaluator {
             audit_result.quality_score,
         );
 
-        let breakdown = IssueSeverityBreakdown::from_issues(&audit_result.issues);
+        let mut issues = audit_result.issues;
+        normalize_issue_files(workdir, &mut issues);
+        let issues = filter_issues_to_targets(issues, workdir, target_files);
+        let issues = dedup_issues(issues);
+        let breakdown = IssueSeverityBreakdown::from_issues(&issues);
         let issue_count = breakdown.weighted_count();
 
         Ok(CodeMetrics {
             issue_count,
             quality_score: audit_result.quality_score,
-            issues: audit_result.issues,
+            issues,
             issues_by_severity: breakdown,
             static_analysis_results: Vec::new(),
             applied_diff: current_diff.to_string(),
@@ -267,6 +275,7 @@ impl Evaluator for CombinedEvaluator {
         // Merge issues from both sources
         let mut all_issues = static_result.issues;
         all_issues.extend(llm_result.issues);
+        let all_issues = dedup_issues(all_issues);
 
         let breakdown = IssueSeverityBreakdown::from_issues(&all_issues);
         let issue_count = breakdown.weighted_count();
@@ -367,4 +376,88 @@ fn parse_severity_level(s: &str) -> IssueSeverity {
         "low" | "note" | "suggestion" => IssueSeverity::Low,
         _ => IssueSeverity::Info,
     }
+}
+
+// --- Issue normalization & dedup ---
+
+fn normalize_issue_files(workdir: &Path, issues: &mut [Issue]) {
+    for issue in issues.iter_mut() {
+        if let Some(ref file) = issue.file {
+            let normalized = normalize_issue_path(workdir, file);
+            if !normalized.is_empty() {
+                issue.file = Some(normalized);
+            }
+        }
+    }
+}
+
+fn normalize_issue_path(workdir: &Path, file: &str) -> String {
+    let trimmed = file.trim().trim_start_matches("./");
+    if trimmed.is_empty() {
+        return String::new();
+    }
+
+    let path = PathBuf::from(trimmed);
+    if path.is_absolute() {
+        if let Ok(rel) = path.strip_prefix(workdir) {
+            return rel.to_string_lossy().to_string();
+        }
+    }
+
+    // Normalize backslashes to forward slashes for consistent matching
+    trimmed.replace('\\', "/")
+}
+
+fn filter_issues_to_targets(
+    issues: Vec<Issue>,
+    workdir: &Path,
+    target_files: &[String],
+) -> Vec<Issue> {
+    if target_files.is_empty() {
+        return issues;
+    }
+
+    let mut target_set = HashMap::new();
+    for f in target_files {
+        let norm = normalize_issue_path(workdir, f);
+        target_set.insert(norm, true);
+    }
+
+    issues
+        .into_iter()
+        .filter(|issue| {
+            if let Some(ref file) = issue.file {
+                let norm = normalize_issue_path(workdir, file);
+                target_set.contains_key(&norm)
+            } else {
+                true
+            }
+        })
+        .collect()
+}
+
+fn dedup_issues(issues: Vec<Issue>) -> Vec<Issue> {
+    let mut map: HashMap<(Option<String>, Option<usize>, String), Issue> = HashMap::new();
+
+    for mut issue in issues {
+        let key = (
+            issue.file.clone(),
+            issue.line,
+            issue.message.to_lowercase(),
+        );
+
+        match map.get(&key) {
+            None => {
+                map.insert(key, issue);
+            }
+            Some(existing) => {
+                if issue.severity.weight() > existing.severity.weight() {
+                    // Prefer the higher-severity variant for the same issue
+                    map.insert(key, issue);
+                }
+            }
+        }
+    }
+
+    map.into_values().collect()
 }

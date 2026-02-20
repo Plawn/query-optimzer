@@ -1,6 +1,7 @@
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use optimization_framework::{Domain, EvalResult, FailureReason, ProgressCallback, RoundContext};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -220,17 +221,28 @@ impl Domain for CodeDomain {
             }
         };
 
-        // Build the remediation prompt with FRESH issues
+        // Focus issues based on phase guidance (avoid distracting the LLM)
+        let phase_issues = filter_issues_for_phase(&ctx.strategy.phase, &fresh_issues);
+        let issues_for_prompt = if phase_issues.is_empty() {
+            fresh_issues.clone()
+        } else {
+            phase_issues
+        };
+
+        // Narrow remediation context to files that actually contain issues
+        let remediation_files = derive_focus_files(&issues_for_prompt, &ctx.state.target_files);
+
+        // Build the remediation prompt with focused issues
         let history_context = ctx.history.to_context_string();
         let attempts_log = build_attempts_log(ctx.previous_attempts);
 
         let prompt = prompts::build_remediation_prompt(
             ctx.config,
             &ctx.strategy.phase,
-            &fresh_issues,
+            &issues_for_prompt,
             &history_context,
             &attempts_log,
-            &ctx.state.target_files,
+            &remediation_files,
         );
 
         // Build a line callback from progress for live output streaming
@@ -248,7 +260,7 @@ impl Domain for CodeDomain {
             .run_remediation(
                 git.workdir(),
                 &prompt,
-                &ctx.state.target_files,
+                &remediation_files,
                 self.cli_timeout,
                 line_cb.as_ref(),
                 session_id.as_deref(),
@@ -448,6 +460,77 @@ fn resolve_globs(
     files.sort();
     files.dedup();
     Ok(files)
+}
+
+/// Filter issues to align with the current phase.
+/// Keep all critical/high issues regardless of category.
+fn filter_issues_for_phase(phase: &CodePhase, issues: &[Issue]) -> Vec<Issue> {
+    if matches!(phase, CodePhase::Combined) {
+        return issues.to_vec();
+    }
+
+    let allowed = phase_allowed_categories(phase);
+    issues
+        .iter()
+        .filter(|issue| issue_matches_phase(issue, &allowed))
+        .cloned()
+        .collect()
+}
+
+fn phase_allowed_categories(phase: &CodePhase) -> &'static [&'static str] {
+    match phase {
+        CodePhase::SecurityAudit => &["security", "auth", "secret"],
+        CodePhase::CodeQuality => &["quality", "maintainability"],
+        CodePhase::Performance => &["performance"],
+        CodePhase::BugDetection => &["correctness", "bug"],
+        CodePhase::Combined => &[],
+    }
+}
+
+fn issue_matches_phase(issue: &Issue, allowed: &[&str]) -> bool {
+    // Always include critical/high issues
+    if matches!(issue.severity, IssueSeverity::Critical | IssueSeverity::High) {
+        return true;
+    }
+
+    // Static analysis categories are tool names; don't filter them out
+    if let Some(ref source) = issue.source {
+        if source != "llm-audit" {
+            return true;
+        }
+    }
+
+    if allowed.is_empty() {
+        return true;
+    }
+
+    let cat = issue.category.to_lowercase();
+    allowed.iter().any(|k| cat.contains(k))
+}
+
+/// Prefer a focused set of files for remediation to reduce LLM drift.
+fn derive_focus_files(issues: &[Issue], target_files: &[String]) -> Vec<String> {
+    if target_files.is_empty() {
+        return Vec::new();
+    }
+
+    let target_set: HashSet<&str> = target_files.iter().map(|s| s.as_str()).collect();
+    let mut seen = HashSet::new();
+    let mut focus = Vec::new();
+
+    for issue in issues {
+        if let Some(ref file) = issue.file {
+            if target_set.contains(file.as_str()) && seen.insert(file.clone()) {
+                focus.push(file.clone());
+            }
+        }
+    }
+
+    if focus.is_empty() {
+        target_files.to_vec()
+    } else {
+        focus
+    }
 }
 
 /// Check whether the optimization has converged and should stop.
