@@ -21,6 +21,7 @@ optimization-framework = { path = "crates/optimization-framework" }
 sql-optimizer = { path = "crates/sql-optimizer" }
 code-optimizer = { path = "crates/code-optimizer" }
 tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
 anyhow = "1.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

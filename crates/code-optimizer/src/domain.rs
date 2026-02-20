@@ -51,6 +51,15 @@ impl CodeDomain {
         })
     }
 
+    /// Clean up and restore the original branch.
+    /// Should be called on exit (normal completion, error, or Ctrl+C).
+    pub async fn cleanup(&self) {
+        let git = self.git.lock().await;
+        if let Err(e) = git.restore_original_branch().await {
+            warn!("Cleanup failed: {}", e);
+        }
+    }
+
     /// Apply the best optimization result and commit it on the work branch.
     /// Returns (branch_name, commit_hash).
     pub async fn apply_best_result(&self, diff: &str, summary: &str) -> Result<(String, String)> {

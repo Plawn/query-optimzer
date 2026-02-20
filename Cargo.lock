@@ -2046,6 +2046,7 @@ dependencies = [
  "sql-optimizer",
  "sqlx",
  "tokio",
+ "tokio-util",
  "tracing",
  "tracing-subscriber",
 ]

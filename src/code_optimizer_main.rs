@@ -1,6 +1,7 @@
 use anyhow::Result;
 use std::sync::Arc;
-use tracing::info;
+use tokio_util::sync::CancellationToken;
+use tracing::{info, warn};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 use code_optimizer::{
@@ -30,12 +31,36 @@ async fn main() -> Result<()> {
     let store = Arc::new(InMemorySessionStore::new());
     let engine = OptimizationEngine::with_shared(domain.clone(), store);
 
-    let session_id = engine.start(config.clone(), Some(progress.clone())).await?;
+    // Set up Ctrl+C cancellation
+    let cancel_token = CancellationToken::new();
+    let cancel_token_clone = cancel_token.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            warn!("Ctrl+C received, shutting down...");
+            cancel_token_clone.cancel();
+        }
+    });
 
+    let result = run_optimization(&engine, &config, progress, cancel_token).await;
+
+    // Always restore original branch on exit
+    info!("Cleaning up...");
+    domain.cleanup().await;
+
+    result
+}
+
+async fn run_optimization(
+    engine: &OptimizationEngine<CodeDomain, InMemorySessionStore<CodeDomain>>,
+    config: &code_optimizer::CodeConfig,
+    progress: Arc<dyn ProgressCallback<CodeDomain>>,
+    cancel_token: CancellationToken,
+) -> Result<()> {
+    let session_id = engine.start(config.clone(), Some(progress.clone())).await?;
     info!("Session started: {}", session_id);
 
     let result = engine
-        .run_to_completion(&session_id, Some(progress), None)
+        .run_to_completion(&session_id, Some(progress), Some(cancel_token))
         .await?;
 
     info!("Generating report...");
@@ -69,7 +94,7 @@ async fn main() -> Result<()> {
                 baseline_metrics.quality_score,
                 best_metrics.quality_score,
             );
-            match domain.apply_best_result(&best_metrics.applied_diff, &summary).await {
+            match engine.domain().apply_best_result(&best_metrics.applied_diff, &summary).await {
                 Ok((branch, commit)) => {
                     info!("Best result committed on branch '{}': {}", branch, commit);
                     info!("Create a PR with: gh pr create");

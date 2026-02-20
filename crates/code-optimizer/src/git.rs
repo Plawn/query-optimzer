@@ -10,6 +10,8 @@ use tracing::{debug, info};
 pub struct GitManager {
     workdir: PathBuf,
     baseline_commit: Option<String>,
+    /// The branch the user was on before the optimizer created its work branch.
+    original_branch: Option<String>,
 }
 
 impl GitManager {
@@ -57,6 +59,23 @@ impl GitManager {
         let baseline_commit = String::from_utf8_lossy(&output.stdout).trim().to_string();
         info!("Baseline commit: {}", baseline_commit);
 
+        // Record the original branch before switching
+        let output = Command::new("git")
+            .args(["rev-parse", "--abbrev-ref", "HEAD"])
+            .current_dir(&workdir)
+            .output()
+            .await?;
+        let original_branch = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let original_branch = if original_branch.is_empty() || original_branch == "HEAD" {
+            // Detached HEAD — fall back to commit hash
+            None
+        } else {
+            Some(original_branch)
+        };
+        if let Some(ref b) = original_branch {
+            info!("Original branch: {}", b);
+        }
+
         // Create and checkout work branch (or reset if it exists)
         let output = Command::new("git")
             .args(["checkout", "-B", branch])
@@ -75,6 +94,7 @@ impl GitManager {
         Ok(Self {
             workdir,
             baseline_commit: Some(baseline_commit),
+            original_branch,
         })
     }
 
@@ -263,6 +283,35 @@ impl GitManager {
             .output()
             .await?;
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    }
+
+    /// Revert working tree to baseline and check out the original branch.
+    /// Used for cleanup on exit (normal or Ctrl+C).
+    pub async fn restore_original_branch(&self) -> Result<()> {
+        // Clean working tree first
+        if let Err(e) = self.revert_to_baseline().await {
+            debug!("revert_to_baseline during cleanup: {}", e);
+        }
+
+        if let Some(ref branch) = self.original_branch {
+            let output = Command::new("git")
+                .args(["checkout", branch])
+                .current_dir(&self.workdir)
+                .output()
+                .await
+                .context("Failed to run git checkout for original branch")?;
+
+            if output.status.success() {
+                info!("Restored original branch: {}", branch);
+            } else {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                bail!("Failed to restore original branch '{}': {}", branch, stderr);
+            }
+        } else {
+            info!("No original branch to restore (was detached HEAD)");
+        }
+
+        Ok(())
     }
 
     /// Parse file paths from a unified diff.
