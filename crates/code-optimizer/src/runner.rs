@@ -160,7 +160,7 @@ impl CliRunner for ClaudeRunner {
         let output = Self::spawn_claude(
             workdir,
             &full_prompt,
-            &["--output-format", "json", "--max-turns", "1"],
+            &["--output-format", "json", "--max-turns", "3"],
             timeout,
             None,
         )
@@ -469,7 +469,22 @@ fn parse_claude_remediation_output(raw: &str) -> (String, Option<String>) {
 fn parse_claude_json_output(raw: &str) -> Result<AuditResult> {
     // First, try to extract the "result" field from Claude's JSON envelope
     if let Ok(envelope) = serde_json::from_str::<serde_json::Value>(raw) {
+        // Check for error conditions in the envelope (e.g. max_turns hit)
+        let subtype = envelope.get("subtype").and_then(|v| v.as_str()).unwrap_or("");
+        if subtype == "error_max_turns" {
+            let result_text = envelope.get("result").and_then(|v| v.as_str()).unwrap_or("");
+            if result_text.is_empty() {
+                bail!(
+                    "Claude audit hit max_turns limit before producing a result. \
+                     Increase --max-turns or simplify the audit prompt."
+                );
+            }
+        }
+
         if let Some(result_text) = envelope.get("result").and_then(|v| v.as_str()) {
+            if result_text.is_empty() {
+                bail!("Claude returned an empty result field");
+            }
             // The result field contains the LLM's text response — parse it
             if let Some(audit) = try_parse_json_audit(result_text) {
                 return Ok(audit);
@@ -477,6 +492,13 @@ fn parse_claude_json_output(raw: &str) -> Result<AuditResult> {
             // If JSON parsing fails, fall back to text parsing of the result
             return Ok(text_to_audit_result(result_text));
         }
+
+        // Envelope parsed but no result field — don't fall through to text-parsing
+        // the raw JSON metadata as if it were audit findings
+        bail!(
+            "Claude JSON envelope has no 'result' field (subtype={})",
+            subtype
+        );
     }
 
     // If it's not a Claude JSON envelope, try parsing directly
