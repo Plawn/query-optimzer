@@ -41,32 +41,54 @@ async fn main() -> Result<()> {
         }
     });
 
-    let result = run_optimization(&engine, &config, progress, cancel_token).await;
+    // Run optimization, capture report content before cleanup
+    let (result, report_content) =
+        run_optimization(&engine, &config, progress, cancel_token).await;
 
-    // Always restore original branch on exit
+    // Always restore original branch on exit (this runs git clean, so do it
+    // BEFORE writing the report file to avoid it being deleted)
     info!("Cleaning up...");
     domain.cleanup().await;
+
+    // Write report after cleanup so git clean doesn't delete it
+    if let Some(report) = report_content {
+        std::fs::write("code_optimization_report.md", &report)?;
+        info!("Report written to code_optimization_report.md");
+    }
 
     result
 }
 
+/// Run the optimization loop. Returns (final result, optional report content).
+/// The report is returned as a String so the caller can write it AFTER cleanup.
 async fn run_optimization(
     engine: &OptimizationEngine<CodeDomain, InMemorySessionStore<CodeDomain>>,
     config: &code_optimizer::CodeConfig,
     progress: Arc<dyn ProgressCallback<CodeDomain>>,
     cancel_token: CancellationToken,
-) -> Result<()> {
-    let session_id = engine.start(config.clone(), Some(progress.clone())).await?;
+) -> (Result<()>, Option<String>) {
+    let session_id = match engine.start(config.clone(), Some(progress.clone())).await {
+        Ok(id) => id,
+        Err(e) => return (Err(e), None),
+    };
     info!("Session started: {}", session_id);
 
-    let result = engine
+    let result = match engine
         .run_to_completion(&session_id, Some(progress), Some(cancel_token))
-        .await?;
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => return (Err(e), None),
+    };
 
     info!("Generating report...");
-    let report_content = engine.generate_report(&session_id).await?;
-    std::fs::write("code_optimization_report.md", &report_content)?;
-    info!("Report written to code_optimization_report.md");
+    let report_content = match engine.generate_report(&session_id).await {
+        Ok(r) => Some(r),
+        Err(e) => {
+            warn!("Failed to generate report: {}", e);
+            None
+        }
+    };
 
     // Print final summary
     if let (Some(baseline_metrics), Some(best_metrics)) =
@@ -107,5 +129,5 @@ async fn run_optimization(
         }
     }
 
-    Ok(())
+    (Ok(()), report_content)
 }

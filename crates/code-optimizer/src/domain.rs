@@ -69,6 +69,9 @@ impl CodeDomain {
             bail!("No diff to apply");
         }
 
+        // Tree may be dirty from evaluate() (no-revert optimization).
+        // Revert to baseline before applying the best cumulative diff.
+        git.revert_to_baseline().await?;
         git.apply_diff(diff).await?;
 
         let message = format!(
