@@ -58,6 +58,14 @@ impl ClaudeRunner {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
 
+        debug!(
+            "Executing: claude -p {} (workdir={}, timeout={}s, prompt={} bytes)",
+            extra_args.join(" "),
+            workdir.display(),
+            timeout.as_secs(),
+            prompt.len(),
+        );
+
         let mut child = cmd.spawn().context("Failed to spawn claude CLI")?;
 
         // Write prompt to stdin
@@ -188,6 +196,14 @@ impl CodexRunner {
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
+
+        debug!(
+            "Executing: codex exec {} - (workdir={}, timeout={}s, prompt={} bytes)",
+            extra_args.join(" "),
+            workdir.display(),
+            timeout.as_secs(),
+            prompt.len(),
+        );
 
         let mut child = cmd.spawn().context("Failed to spawn codex CLI")?;
 
