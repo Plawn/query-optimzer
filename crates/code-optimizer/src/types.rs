@@ -1,0 +1,394 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+// --- Phases ---
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum CodePhase {
+    SecurityAudit,
+    CodeQuality,
+    Performance,
+    Combined,
+}
+
+impl CodePhase {
+    pub fn get_phase_guidance(&self) -> &'static str {
+        match self {
+            CodePhase::SecurityAudit => {
+                "Focus on security vulnerabilities: injection flaws, authentication issues, \
+                 sensitive data exposure, insecure dependencies, missing input validation, \
+                 hardcoded secrets, and OWASP Top 10 issues."
+            }
+            CodePhase::CodeQuality => {
+                "Focus on code quality: dead code, code duplication, complex functions that \
+                 should be split, missing error handling, unused imports, incorrect error \
+                 propagation, and maintainability issues."
+            }
+            CodePhase::Performance => {
+                "Focus on performance: unnecessary allocations, inefficient algorithms, \
+                 N+1 patterns, missing caching opportunities, excessive copying, blocking \
+                 calls in async contexts, and resource leaks."
+            }
+            CodePhase::Combined => {
+                "Apply a combined approach: address the most impactful remaining issues \
+                 across all categories (security, quality, performance). Prioritize by \
+                 severity and fix interconnected issues together."
+            }
+        }
+    }
+}
+
+// --- Evaluator mode ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvaluatorMode {
+    StaticAnalysis,
+    Llm,
+    Combined,
+}
+
+impl Default for EvaluatorMode {
+    fn default() -> Self {
+        Self::Llm
+    }
+}
+
+// --- Static analysis command ---
+
+/// A configurable static analysis command.
+///
+/// The tool is language-agnostic: any command that writes diagnostics to
+/// stdout/stderr can be used (clippy, eslint, ruff, pylint, golangci-lint, etc.).
+///
+/// ## Parsing modes
+///
+/// **With `issue_regex`**: Each regex match becomes one issue.
+/// Use named capture groups to extract structured fields:
+///   - `(?P<file>...)` — file path
+///   - `(?P<line>...)` — line number
+///   - `(?P<severity>...)` — severity string (mapped via `severity_map`)
+///   - `(?P<message>...)` — issue message
+///
+/// If no named groups are present, the full match is used as the message.
+///
+/// **Without `issue_regex`**: If the command exits non-zero, every non-empty
+/// stdout line is treated as a medium-severity issue.
+///
+/// ## Example configs
+///
+/// ```yaml
+/// # Rust
+/// - name: clippy
+///   command: cargo
+///   args: ["clippy", "--message-format=short", "--quiet"]
+///   read_stderr: true
+///   issue_regex: '(?P<file>[^:]+):(?P<line>\d+):\d+: (?P<severity>warning|error).*: (?P<message>.+)'
+///   severity_map:
+///     error: high
+///     warning: medium
+///
+/// # Python
+/// - name: ruff
+///   command: ruff
+///   args: ["check", "--output-format=text", "."]
+///   issue_regex: '(?P<file>[^:]+):(?P<line>\d+):\d+: \w+ (?P<message>.+)'
+///
+/// # TypeScript
+/// - name: eslint
+///   command: eslint
+///   args: ["--format=unix", "src/"]
+///   issue_regex: '(?P<file>[^:]+):(?P<line>\d+):\d+: (?P<message>.+) \[(?P<severity>Error|Warning)\]'
+///   severity_map:
+///     Error: high
+///     Warning: medium
+///
+/// # Go
+/// - name: golangci-lint
+///   command: golangci-lint
+///   args: ["run", "--out-format=line-number"]
+///   issue_regex: '(?P<file>[^:]+):(?P<line>\d+):\d+: (?P<message>.+)'
+/// ```
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StaticAnalysisCommand {
+    pub name: String,
+    pub command: String,
+    pub args: Vec<String>,
+    /// Regex to extract issues from output. Supports named groups:
+    /// `file`, `line`, `severity`, `message`. See struct-level docs for examples.
+    #[serde(default)]
+    pub issue_regex: Option<String>,
+    /// Map captured severity strings to issue severity levels.
+    /// Keys are matched case-insensitively. Values: critical, high, medium, low, info.
+    #[serde(default)]
+    pub severity_map: HashMap<String, String>,
+    /// Read from stderr instead of (or in addition to) stdout. Default: false.
+    /// Useful for tools like `cargo clippy` that write diagnostics to stderr.
+    #[serde(default)]
+    pub read_stderr: bool,
+}
+
+// --- Config ---
+
+fn default_max_rounds() -> usize {
+    7
+}
+fn default_min_improvement_threshold() -> f64 {
+    2.0
+}
+fn default_cli_timeout_sec() -> u64 {
+    120
+}
+fn default_quality_target() -> f64 {
+    90.0
+}
+fn default_stagnation_window() -> usize {
+    3
+}
+fn default_stagnation_tolerance() -> f64 {
+    5.0
+}
+fn default_audit_provider() -> String {
+    "claude".to_string()
+}
+fn default_remediation_provider() -> String {
+    "claude".to_string()
+}
+fn default_branch() -> String {
+    "code-optimizer/work".to_string()
+}
+fn default_workdir() -> String {
+    ".".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CodeConfig {
+    /// Glob patterns for files to analyze
+    pub target: Vec<String>,
+
+    /// Glob patterns for files to exclude
+    #[serde(default)]
+    pub exclude: Vec<String>,
+
+    /// Custom audit prompt (appended to the built-in prompt)
+    #[serde(default)]
+    pub audit_prompt: String,
+
+    /// Custom remediation prompt (appended to the built-in prompt)
+    #[serde(default)]
+    pub remediation_prompt: String,
+
+    /// CLI tool for audit: "claude" or "codex"
+    #[serde(default = "default_audit_provider")]
+    pub audit_provider: String,
+
+    /// CLI tool for remediation: "claude" or "codex"
+    #[serde(default = "default_remediation_provider")]
+    pub remediation_provider: String,
+
+    /// How to evaluate: static_analysis, llm, or combined
+    #[serde(default)]
+    pub evaluator: EvaluatorMode,
+
+    /// Static analysis commands to run
+    #[serde(default)]
+    pub static_analysis_commands: Vec<StaticAnalysisCommand>,
+
+    /// Maximum optimization rounds
+    #[serde(default = "default_max_rounds")]
+    pub max_rounds: usize,
+
+    /// Minimum improvement % to accept a candidate
+    #[serde(default = "default_min_improvement_threshold")]
+    pub min_improvement_threshold: f64,
+
+    /// Timeout for CLI subprocess calls (seconds)
+    #[serde(default = "default_cli_timeout_sec")]
+    pub cli_timeout_sec: u64,
+
+    /// Working directory (the repo to optimize)
+    #[serde(default = "default_workdir")]
+    pub workdir: String,
+
+    /// Git branch name for optimization work
+    #[serde(default = "default_branch")]
+    pub branch: String,
+
+    // --- Convergence settings ---
+
+    /// Stop early if quality_score >= this value (0-100). Default: 90.
+    /// When the code is "good enough", don't keep chasing phantom issues.
+    #[serde(default = "default_quality_target")]
+    pub quality_target: f64,
+
+    /// Number of recent scores to check for stagnation. Default: 3.
+    /// If the last N scores are all within `stagnation_tolerance` of each other,
+    /// the optimizer considers the score converged and stops.
+    #[serde(default = "default_stagnation_window")]
+    pub stagnation_window: usize,
+
+    /// Maximum spread (in weighted issue count) within the stagnation window
+    /// to consider the score "stable". Default: 5.0.
+    /// Accounts for LLM evaluation noise — two audits of the same code can
+    /// produce slightly different scores.
+    #[serde(default = "default_stagnation_tolerance")]
+    pub stagnation_tolerance: f64,
+}
+
+// --- State ---
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CodeState {
+    /// Resolved target file paths
+    pub target_files: Vec<String>,
+
+    /// SHA256 hashes of files at baseline
+    pub baseline_file_hashes: HashMap<String, String>,
+
+    /// Git commit hash at baseline
+    pub baseline_commit: Option<String>,
+}
+
+// --- Candidate ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CodeCandidate {
+    /// Human-readable name for this candidate
+    pub name: String,
+
+    /// LLM analysis summary
+    pub analysis: String,
+
+    /// Unified diff from baseline
+    pub diff: String,
+
+    /// Category of optimization
+    pub optimization_type: Option<String>,
+
+    /// Files modified by this candidate
+    pub files_modified: Vec<String>,
+}
+
+// --- Issue ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IssueSeverity {
+    Critical,
+    High,
+    Medium,
+    Low,
+    Info,
+}
+
+impl IssueSeverity {
+    pub fn weight(&self) -> f64 {
+        match self {
+            IssueSeverity::Critical => 10.0,
+            IssueSeverity::High => 5.0,
+            IssueSeverity::Medium => 2.0,
+            IssueSeverity::Low => 1.0,
+            IssueSeverity::Info => 0.1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Issue {
+    pub severity: IssueSeverity,
+    pub category: String,
+    pub message: String,
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub line: Option<usize>,
+    #[serde(default)]
+    pub source: Option<String>,
+}
+
+// --- Severity breakdown ---
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct IssueSeverityBreakdown {
+    pub critical: usize,
+    pub high: usize,
+    pub medium: usize,
+    pub low: usize,
+    pub info: usize,
+}
+
+impl IssueSeverityBreakdown {
+    pub fn weighted_count(&self) -> f64 {
+        self.critical as f64 * 10.0
+            + self.high as f64 * 5.0
+            + self.medium as f64 * 2.0
+            + self.low as f64 * 1.0
+            + self.info as f64 * 0.1
+    }
+
+    pub fn from_issues(issues: &[Issue]) -> Self {
+        let mut breakdown = Self::default();
+        for issue in issues {
+            match issue.severity {
+                IssueSeverity::Critical => breakdown.critical += 1,
+                IssueSeverity::High => breakdown.high += 1,
+                IssueSeverity::Medium => breakdown.medium += 1,
+                IssueSeverity::Low => breakdown.low += 1,
+                IssueSeverity::Info => breakdown.info += 1,
+            }
+        }
+        breakdown
+    }
+}
+
+// --- Tool result (static analysis) ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolResult {
+    pub tool_name: String,
+    pub exit_code: i32,
+    pub issues_found: usize,
+    pub raw_output: String,
+}
+
+// --- Metrics ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CodeMetrics {
+    /// Weighted issue count (primary metric, lower = better)
+    pub issue_count: f64,
+
+    /// Quality score 0-100 (higher = better, informational)
+    pub quality_score: f64,
+
+    /// All issues found
+    pub issues: Vec<Issue>,
+
+    /// Breakdown by severity
+    pub issues_by_severity: IssueSeverityBreakdown,
+
+    /// Static analysis tool results
+    pub static_analysis_results: Vec<ToolResult>,
+
+    /// The diff that produced these metrics (cumulative from baseline)
+    pub applied_diff: String,
+}
+
+// --- Audit result (from LLM) ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuditResult {
+    pub quality_score: f64,
+    pub issues: Vec<Issue>,
+    pub summary: String,
+}
+
+impl Default for AuditResult {
+    fn default() -> Self {
+        Self {
+            quality_score: 0.0,
+            issues: Vec::new(),
+            summary: String::new(),
+        }
+    }
+}

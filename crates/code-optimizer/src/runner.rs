@@ -1,0 +1,426 @@
+use anyhow::{Context, Result, bail};
+use async_trait::async_trait;
+use std::path::Path;
+use std::time::Duration;
+use tokio::io::AsyncWriteExt;
+use tokio::process::Command;
+use tracing::{debug, info, warn};
+
+use crate::types::AuditResult;
+
+/// Trait for CLI-based LLM runners (audit and remediation).
+#[async_trait]
+pub trait CliRunner: Send + Sync {
+    /// Run an audit pass: analyze files and return structured issues.
+    async fn run_audit(
+        &self,
+        workdir: &Path,
+        prompt: &str,
+        files: &[String],
+        timeout: Duration,
+    ) -> Result<AuditResult>;
+
+    /// Run a remediation pass: the LLM writes/edits files directly.
+    async fn run_remediation(
+        &self,
+        workdir: &Path,
+        prompt: &str,
+        files: &[String],
+        timeout: Duration,
+    ) -> Result<String>;
+
+    fn name(&self) -> &str;
+}
+
+// --- Claude Code runner ---
+//
+// Uses `claude -p` (print/non-interactive mode).
+// Prompt is piped via stdin to avoid shell argument size limits.
+//
+// Audit:       claude -p --output-format json --max-turns 1
+// Remediation: claude -p --allowedTools "Edit,Write,Read,Glob,Grep" --max-turns 10
+
+pub struct ClaudeRunner;
+
+impl ClaudeRunner {
+    /// Spawn `claude -p` with the prompt piped through stdin.
+    async fn spawn_claude(
+        workdir: &Path,
+        prompt: &str,
+        extra_args: &[&str],
+        timeout: Duration,
+    ) -> Result<std::process::Output> {
+        let mut cmd = Command::new("claude");
+        cmd.arg("-p")
+            .args(extra_args)
+            .current_dir(workdir)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+
+        let mut child = cmd.spawn().context("Failed to spawn claude CLI")?;
+
+        // Write prompt to stdin
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(prompt.as_bytes())
+                .await
+                .context("Failed to write prompt to claude stdin")?;
+            // Drop stdin to close it and signal end of input
+        }
+
+        let output = tokio::time::timeout(timeout, child.wait_with_output())
+            .await
+            .context("Claude CLI timed out")?
+            .context("Failed to wait for claude CLI")?;
+
+        Ok(output)
+    }
+}
+
+#[async_trait]
+impl CliRunner for ClaudeRunner {
+    async fn run_audit(
+        &self,
+        workdir: &Path,
+        prompt: &str,
+        files: &[String],
+        timeout: Duration,
+    ) -> Result<AuditResult> {
+        info!("Running Claude Code audit...");
+
+        // Include file list in the prompt
+        let full_prompt = if files.is_empty() {
+            prompt.to_string()
+        } else {
+            format!("{}\n\nTarget files:\n{}", prompt, files.join("\n"))
+        };
+
+        let output = Self::spawn_claude(
+            workdir,
+            &full_prompt,
+            &["--output-format", "json", "--max-turns", "1"],
+            timeout,
+        )
+        .await?;
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        debug!("Claude audit raw output length: {} bytes", stdout.len());
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            warn!("Claude audit exited with non-zero status: {}", stderr);
+        }
+
+        parse_claude_json_output(&stdout)
+    }
+
+    async fn run_remediation(
+        &self,
+        workdir: &Path,
+        prompt: &str,
+        files: &[String],
+        timeout: Duration,
+    ) -> Result<String> {
+        info!("Running Claude Code remediation...");
+
+        let full_prompt = if files.is_empty() {
+            prompt.to_string()
+        } else {
+            format!("{}\n\nTarget files:\n{}", prompt, files.join("\n"))
+        };
+
+        let output = Self::spawn_claude(
+            workdir,
+            &full_prompt,
+            &[
+                "--allowedTools",
+                "Edit,Write,Read,Glob,Grep",
+                "--max-turns",
+                "10",
+            ],
+            timeout,
+        )
+        .await?;
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        if !output.status.success() {
+            warn!("Claude remediation non-zero exit: {}", stderr);
+        }
+
+        debug!(
+            "Claude remediation complete ({} bytes output)",
+            stdout.len()
+        );
+        Ok(stdout.to_string())
+    }
+
+    fn name(&self) -> &str {
+        "claude"
+    }
+}
+
+// --- Codex runner ---
+//
+// Uses `codex exec` (non-interactive mode).
+// Prompt is piped via stdin (using `-` as the PROMPT argument).
+//
+// Audit:       codex exec --full-auto --json -
+// Remediation: codex exec --full-auto -
+
+pub struct CodexRunner;
+
+impl CodexRunner {
+    /// Spawn `codex exec` with the prompt piped through stdin.
+    async fn spawn_codex(
+        workdir: &Path,
+        prompt: &str,
+        extra_args: &[&str],
+        timeout: Duration,
+    ) -> Result<std::process::Output> {
+        let mut cmd = Command::new("codex");
+        cmd.arg("exec")
+            .args(extra_args)
+            .arg("-") // read prompt from stdin
+            .current_dir(workdir)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+
+        let mut child = cmd.spawn().context("Failed to spawn codex CLI")?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin
+                .write_all(prompt.as_bytes())
+                .await
+                .context("Failed to write prompt to codex stdin")?;
+        }
+
+        let output = tokio::time::timeout(timeout, child.wait_with_output())
+            .await
+            .context("Codex CLI timed out")?
+            .context("Failed to wait for codex CLI")?;
+
+        Ok(output)
+    }
+}
+
+#[async_trait]
+impl CliRunner for CodexRunner {
+    async fn run_audit(
+        &self,
+        workdir: &Path,
+        prompt: &str,
+        files: &[String],
+        timeout: Duration,
+    ) -> Result<AuditResult> {
+        info!("Running Codex audit...");
+
+        let full_prompt = if files.is_empty() {
+            prompt.to_string()
+        } else {
+            format!("{}\n\nTarget files:\n{}", prompt, files.join("\n"))
+        };
+
+        let output =
+            Self::spawn_codex(workdir, &full_prompt, &["--full-auto", "--json"], timeout).await?;
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        debug!("Codex audit raw output length: {} bytes", stdout.len());
+
+        parse_audit_output(&stdout)
+    }
+
+    async fn run_remediation(
+        &self,
+        workdir: &Path,
+        prompt: &str,
+        files: &[String],
+        timeout: Duration,
+    ) -> Result<String> {
+        info!("Running Codex remediation...");
+
+        let full_prompt = if files.is_empty() {
+            prompt.to_string()
+        } else {
+            format!("{}\n\nTarget files:\n{}", prompt, files.join("\n"))
+        };
+
+        let output =
+            Self::spawn_codex(workdir, &full_prompt, &["--full-auto"], timeout).await?;
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        debug!("Codex remediation complete ({} bytes output)", stdout.len());
+        Ok(stdout.to_string())
+    }
+
+    fn name(&self) -> &str {
+        "codex"
+    }
+}
+
+// --- Factory ---
+
+pub fn create_runner(provider: &str) -> Result<Box<dyn CliRunner>> {
+    match provider {
+        "claude" => {
+            which::which("claude")
+                .context("'claude' CLI not found in PATH. Install Claude Code first.")?;
+            Ok(Box::new(ClaudeRunner))
+        }
+        "codex" => {
+            which::which("codex")
+                .context("'codex' CLI not found in PATH. Install Codex CLI first.")?;
+            Ok(Box::new(CodexRunner))
+        }
+        other => bail!("Unknown provider '{}'. Supported: claude, codex", other),
+    }
+}
+
+// --- Output parsing ---
+
+/// Parse Claude `--output-format json` output.
+///
+/// Claude returns `{"result": "<text>", "session_id": "...", ...}`.
+/// The audit prompt asks the LLM to produce JSON, so `result` contains
+/// either raw JSON or JSON wrapped in markdown fences.
+fn parse_claude_json_output(raw: &str) -> Result<AuditResult> {
+    // First, try to extract the "result" field from Claude's JSON envelope
+    if let Ok(envelope) = serde_json::from_str::<serde_json::Value>(raw) {
+        if let Some(result_text) = envelope.get("result").and_then(|v| v.as_str()) {
+            // The result field contains the LLM's text response — parse it
+            if let Some(audit) = try_parse_json_audit(result_text) {
+                return Ok(audit);
+            }
+            // If JSON parsing fails, fall back to text parsing of the result
+            return Ok(text_to_audit_result(result_text));
+        }
+    }
+
+    // If it's not a Claude JSON envelope, try parsing directly
+    parse_audit_output(raw)
+}
+
+/// Parse generic audit output (for Codex or fallback).
+/// Tries JSON first, then falls back to text parsing.
+fn parse_audit_output(raw: &str) -> Result<AuditResult> {
+    if let Some(result) = try_parse_json_audit(raw) {
+        return Ok(result);
+    }
+
+    Ok(text_to_audit_result(raw))
+}
+
+fn text_to_audit_result(raw: &str) -> AuditResult {
+    let issues = parse_text_issues(raw);
+    let quality_score = if issues.is_empty() {
+        100.0
+    } else {
+        let weighted: f64 = issues.iter().map(|i| i.severity.weight()).sum();
+        (100.0 - weighted * 2.0).max(0.0)
+    };
+
+    AuditResult {
+        quality_score,
+        issues,
+        summary: truncate(raw, 500),
+    }
+}
+
+fn try_parse_json_audit(raw: &str) -> Option<AuditResult> {
+    let trimmed = raw.trim();
+
+    // Try the whole thing as-is
+    if let Ok(result) = serde_json::from_str::<AuditResult>(trimmed) {
+        return Some(result);
+    }
+
+    // Try to find JSON inside markdown code fences
+    for start_marker in ["```json\n", "```\n"] {
+        if let Some(start) = trimmed.find(start_marker) {
+            let json_start = start + start_marker.len();
+            if let Some(end) = trimmed[json_start..].find("```") {
+                let json_str = &trimmed[json_start..json_start + end];
+                if let Ok(result) = serde_json::from_str::<AuditResult>(json_str.trim()) {
+                    return Some(result);
+                }
+            }
+        }
+    }
+
+    // Try to find a top-level JSON object
+    if let Some(start) = trimmed.find('{') {
+        // Find matching closing brace
+        let mut depth = 0;
+        let mut end = start;
+        for (i, ch) in trimmed[start..].char_indices() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = start + i + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if depth == 0 && end > start {
+            let json_str = &trimmed[start..end];
+            if let Ok(result) = serde_json::from_str::<AuditResult>(json_str) {
+                return Some(result);
+            }
+        }
+    }
+
+    None
+}
+
+fn parse_text_issues(raw: &str) -> Vec<crate::types::Issue> {
+    use crate::types::{Issue, IssueSeverity};
+
+    let mut issues = Vec::new();
+    let severity_keywords = [
+        ("critical", IssueSeverity::Critical),
+        ("security vulnerability", IssueSeverity::Critical),
+        ("injection", IssueSeverity::Critical),
+        ("high severity", IssueSeverity::High),
+        ("warning", IssueSeverity::Medium),
+        ("error", IssueSeverity::High),
+        ("suggestion", IssueSeverity::Low),
+        ("info", IssueSeverity::Info),
+    ];
+
+    for line in raw.lines() {
+        let line_lower = line.to_lowercase().trim().to_string();
+        if line_lower.is_empty() {
+            continue;
+        }
+        for (keyword, severity) in &severity_keywords {
+            if line_lower.contains(keyword) {
+                issues.push(Issue {
+                    severity: severity.clone(),
+                    category: keyword.to_string(),
+                    message: line.trim().to_string(),
+                    file: None,
+                    line: None,
+                    source: Some("text-parse".to_string()),
+                });
+                break;
+            }
+        }
+    }
+
+    issues
+}
+
+fn truncate(s: &str, max_len: usize) -> String {
+    if s.len() <= max_len {
+        s.to_string()
+    } else {
+        format!("{}...", &s[..max_len])
+    }
+}

@@ -96,6 +96,20 @@ pub trait Domain: Send + Sync + 'static {
         2
     }
 
+    /// Check whether the optimization has converged and should stop early.
+    ///
+    /// Called by the engine at the start of each round, before generating candidates.
+    /// Return `Some("reason")` to stop, `None` to continue.
+    ///
+    /// The default implementation never stops early (relies on max_rounds).
+    /// Domains can override this to implement convergence detection, e.g.:
+    /// - Quality score reached a "good enough" threshold
+    /// - Scores are stagnating (oscillating within noise)
+    /// - Only low-priority issues remain
+    fn should_stop(&self, _ctx: &RoundContext<'_, Self>) -> Option<String> {
+        None
+    }
+
     /// Extract name and category from a candidate for history tracking.
     fn candidate_info(candidate: &Self::Candidate) -> (String, Option<String>);
 }

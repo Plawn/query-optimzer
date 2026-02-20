@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-A Rust-based SQL query optimization tool built on a **generic optimization framework**. The project is split into a reusable framework crate and a SQL-specific domain crate, allowing the optimization engine to be reused for other domains (code optimization, prompt optimization, etc.).
+A Rust-based optimization toolkit built on a **generic optimization framework**. The project contains a reusable framework crate and two domain implementations: **SQL query optimization** and **code optimization**. The framework can be extended with additional domains (prompt optimization, etc.).
 
 ## Build & Run Commands
 
@@ -12,30 +12,45 @@ A Rust-based SQL query optimization tool built on a **generic optimization frame
 # Build the project
 cargo build
 
-# Run the optimizer
-cargo run
+# Run the SQL optimizer
+cargo run --bin sql-optimizer
+
+# Run the code optimizer
+cargo run --bin code-optimizer
 
 # Run with specific log level
-RUST_LOG=debug cargo run
+RUST_LOG=debug cargo run --bin code-optimizer
 
 # Run tests
 cargo test
 
 # Check framework has no SQL deps
 cargo tree -p optimization-framework
+
+# Check code-optimizer has no SQL deps
+cargo tree -p code-optimizer
 ```
 
 ## Required Environment Variables
 
+### SQL Optimizer
 - `AZURE_OPENAI_ENDPOINT` - Azure OpenAI API endpoint
 - `AZURE_OPENAI_API_KEY` - Azure OpenAI API key
 - `AZURE_DEPLOYMENT_ID` - Azure OpenAI deployment ID
 - `DATABASE_URL` - PostgreSQL connection string (can also be set in config.yaml)
 - `TARGET_QUERY` - Optional: override the query from config.yaml
 
+### Code Optimizer
+- No API keys required — uses locally installed CLI tools (`claude` or `codex`)
+- `CODE_OPTIMIZER_CONFIG` - Optional: path to config file (default: `code-config.yaml`)
+- `CODE_TARGET` - Optional: comma-separated target globs
+- `CODE_WORKDIR` - Optional: path to the git repo to optimize
+- `AUDIT_PROVIDER` / `REMEDIATION_PROVIDER` - Optional: `claude` or `codex`
+
 ## Configuration
 
-Edit `config.yaml` to configure:
+### SQL Optimizer (`config.yaml`)
+
 - `database_url` - PostgreSQL connection string
 - `query` - The SQL query to optimize
 - `warmup_runs` - Warmup iterations before measuring (default: 2)
@@ -44,14 +59,28 @@ Edit `config.yaml` to configure:
 - `bench_timeout_sec` - Query timeout in seconds (default: 30)
 - `use_hypopg` - Enable HypoPG hypothetical index testing (default: false)
 
+### Code Optimizer (`code-config.yaml`)
+
+- `target` - Glob patterns for files to analyze (e.g., `["src/**/*.rs"]`)
+- `exclude` - Glob patterns for files to exclude
+- `audit_provider` - CLI for audit: `claude` or `codex` (default: `claude`)
+- `remediation_provider` - CLI for remediation: `claude` or `codex` (default: `claude`)
+- `evaluator` - Evaluation mode: `llm`, `static_analysis`, or `combined` (default: `llm`)
+- `static_analysis_commands` - Static analysis tools to run (for `static_analysis`/`combined` mode)
+- `max_rounds` - Maximum optimization rounds (default: 7)
+- `cli_timeout_sec` - Timeout for CLI calls in seconds (default: 120)
+- `workdir` - Path to the git repo (default: `.`)
+- `branch` - Git branch for work (default: `code-optimizer/work`)
+
 ## Architecture
 
-Cargo workspace with 3 targets: a generic framework crate, a SQL domain crate, and a CLI binary.
+Cargo workspace with a generic framework crate, two domain crates, and two CLI binaries.
 
 ```
 sql-optimizer/                      (workspace root)
 ├── Cargo.toml                      (workspace + [[bin]])
-├── config.yaml
+├── config.yaml                     (SQL optimizer settings)
+├── code-config.yaml                (Code optimizer settings)
 ├── crates/
 │   ├── optimization-framework/     (generic framework, 0 SQL deps)
 │   │   ├── Cargo.toml
@@ -68,24 +97,39 @@ sql-optimizer/                      (workspace root)
 │   │       ├── history.rs          # OptimizationHistory (String-keyed)
 │   │       └── types.rs            # EvalResult<M>, FailureReason
 │   │
-│   └── sql-optimizer/              (SQL domain)
+│   ├── sql-optimizer/              (SQL domain)
+│   │   ├── Cargo.toml
+│   │   └── src/
+│   │       ├── lib.rs              # Re-exports + framework re-exports
+│   │       ├── domain.rs           # SqlDomain implementing Domain trait
+│   │       ├── config.rs           # SqlConfig (database_url, query, etc.)
+│   │       ├── progress.rs         # ConsoleProgress for CLI
+│   │       ├── types.rs            # SQL types: EnrichedSchema, SqlMetrics, LlmCandidate,
+│   │       │                       #   SqlPhase, SqlState, SqlContext, PlanNode, etc.
+│   │       ├── benchmark.rs        # SQL benchmarking (transactions, checksums, timing)
+│   │       ├── llm.rs              # Azure OpenAI prompt engineering
+│   │       ├── db.rs               # PostgreSQL operations (schema, EXPLAIN, checksums)
+│   │       ├── explain_parser.rs   # EXPLAIN plan parsing + problem diagnosis
+│   │       ├── report.rs           # Markdown report generation
+│   │       └── utils.rs            # JSON extraction, SQL cleaning, table parsing
+│   │
+│   └── code-optimizer/             (Code domain, 0 SQL deps)
 │       ├── Cargo.toml
 │       └── src/
 │           ├── lib.rs              # Re-exports + framework re-exports
-│           ├── domain.rs           # SqlDomain implementing Domain trait
-│           ├── config.rs           # SqlConfig (database_url, query, etc.)
+│           ├── domain.rs           # CodeDomain implementing Domain trait
+│           ├── config.rs           # CodeConfig (target globs, providers, etc.)
+│           ├── types.rs            # Code types: CodeMetrics, CodeCandidate, Issue, etc.
+│           ├── git.rs              # GitManager: branch, diff, apply, revert
+│           ├── runner.rs           # CliRunner trait + ClaudeRunner / CodexRunner
+│           ├── evaluator.rs        # Evaluator trait + StaticAnalysis / LlmAudit / Combined
+│           ├── prompts.rs          # Audit & remediation prompt templates
 │           ├── progress.rs         # ConsoleProgress for CLI
-│           ├── types.rs            # SQL types: EnrichedSchema, SqlMetrics, LlmCandidate,
-│           │                       #   SqlPhase, SqlState, SqlContext, PlanNode, etc.
-│           ├── benchmark.rs        # SQL benchmarking (transactions, checksums, timing)
-│           ├── llm.rs              # Azure OpenAI prompt engineering
-│           ├── db.rs               # PostgreSQL operations (schema, EXPLAIN, checksums)
-│           ├── explain_parser.rs   # EXPLAIN plan parsing + problem diagnosis
-│           ├── report.rs           # Markdown report generation
-│           └── utils.rs            # JSON extraction, SQL cleaning, table parsing
+│           └── report.rs           # Markdown report generation
 │
 └── src/
-    └── main.rs                     (CLI binary)
+    ├── main.rs                     (SQL optimizer CLI binary)
+    └── code_optimizer_main.rs      (Code optimizer CLI binary)
 ```
 
 ## Domain Trait (Framework Core)
@@ -120,36 +164,54 @@ pub trait Domain: Send + Sync + 'static {
 
 ## Library Usage
 
+### SQL Optimizer
+
 ```rust
 use sql_optimizer::{
     SqlConfig, SqlDomain, OptimizationEngine, InMemorySessionStore, ProgressCallback,
 };
 
-// 1. Create domain + engine
 let domain = SqlDomain::new(pool, llm_client);
 let store = InMemorySessionStore::new();
 let engine = OptimizationEngine::new(domain, store);
-
-// 2. Start a session (collects schema + runs baseline)
 let session_id = engine.start(config, None).await?;
-
-// 3. Run to completion (or use run_round() for step-by-step control)
 let result = engine.run_to_completion(&session_id, None, None).await?;
-
-// 4. Generate report
 let report = engine.generate_report(&session_id).await?;
 ```
 
-## Optimization Strategy
+### Code Optimizer
 
-The optimizer uses a phased approach (defined in `SqlPhase`):
+```rust
+use code_optimizer::{
+    CodeConfig, CodeDomain, OptimizationEngine, InMemorySessionStore, ProgressCallback,
+};
+
+let config: CodeConfig = code_optimizer::load_config()?;
+let domain = CodeDomain::new(&config).await?;
+let store = InMemorySessionStore::new();
+let engine = OptimizationEngine::new(domain, store);
+let session_id = engine.start(config, None).await?;
+let result = engine.run_to_completion(&session_id, None, None).await?;
+let report = engine.generate_report(&session_id).await?;
+```
+
+## Optimization Strategies
+
+### SQL Optimizer (defined in `SqlPhase`)
 
 1. **IndexFocused** - Start with index optimizations (composite, covering, partial)
 2. **QueryRewrite** - Move to query restructuring (subquery->JOIN, EXISTS vs IN)
 3. **Combined** - Combine successful strategies together
 4. **Aggressive** - Try more exotic optimizations
 
-Strategy automatically transitions after 2 rounds without improvement.
+### Code Optimizer (defined in `CodePhase`)
+
+1. **SecurityAudit** - Injection flaws, auth issues, data exposure, hardcoded secrets
+2. **CodeQuality** - Dead code, duplication, missing error handling, complexity
+3. **Performance** - Allocations, N+1 patterns, blocking in async, resource leaks
+4. **Combined** - Most impactful remaining issues across all categories
+
+Both strategies automatically transition after 2 rounds without improvement.
 
 ## Key Dependencies
 
@@ -170,6 +232,14 @@ Strategy automatically transitions after 2 rounds without improvement.
 - `async-openai` - Azure OpenAI client
 - `regex`, `once_cell` - EXPLAIN plan parsing
 
+### Code Domain (`code-optimizer`)
+- All framework deps plus:
+- `glob` - File pattern matching
+- `which` - CLI tool detection
+- `sha2`, `hex` - File hashing
+- `tempfile` - Temp files for diff application
+- `regex` - Static analysis output parsing
+
 ## Development Guidelines
 
 When proposing updates or upgrades to the codebase, always run `cargo run` with the current setup to verify that changes work properly before considering them complete. This ensures:
@@ -183,6 +253,8 @@ See `crates/optimization-framework/TUTORIAL.md` for a step-by-step guide on impl
 
 ## Notes
 
-- All optimization attempts run inside rolled-back transactions to avoid side effects
+- SQL optimizer: all attempts run inside rolled-back transactions to avoid side effects
+- Code optimizer: all diffs are reverted after each evaluation; the working tree always returns to baseline
 - The `edition = "2024"` in Cargo.toml requires Rust nightly or recent stable
 - The framework crate has **zero** SQL/LLM dependencies - verify with `cargo tree -p optimization-framework`
+- The code-optimizer crate has **zero** SQL dependencies - verify with `cargo tree -p code-optimizer`

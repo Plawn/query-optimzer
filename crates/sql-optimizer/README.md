@@ -1,6 +1,65 @@
 # sql-optimizer
 
-A SQL query optimization domain built on top of `optimization-framework`. Uses Azure OpenAI to iteratively generate query and index improvements, benchmarks them against a live PostgreSQL database, validates semantic correctness via checksums, and produces markdown reports.
+A SQL query optimization domain built on top of [`optimization-framework`](../optimization-framework/). Uses Azure OpenAI to iteratively generate query and index improvements, benchmarks them against a live PostgreSQL database, validates semantic correctness via checksums, and produces markdown reports.
+
+## Quick Start
+
+### Prerequisites
+
+- Rust (edition 2024)
+- A running PostgreSQL database
+- An Azure OpenAI deployment
+
+### Environment Variables
+
+```bash
+export AZURE_OPENAI_ENDPOINT="https://your-instance.openai.azure.com"
+export AZURE_OPENAI_API_KEY="your-key"
+export AZURE_DEPLOYMENT_ID="your-deployment"
+export DATABASE_URL="postgres://user:pass@localhost/mydb"
+```
+
+### Configuration
+
+Edit `config.yaml` at the workspace root:
+
+```yaml
+database_url: postgres://user:pass@localhost/mydb
+query: |
+  SELECT ...
+warmup_runs: 2
+measure_runs: 7
+max_rounds: 7
+bench_timeout_sec: 30
+use_hypopg: false
+```
+
+| Key | Description | Default |
+|---|---|---|
+| `database_url` | PostgreSQL connection string | — |
+| `query` | The SQL query to optimize | — |
+| `warmup_runs` | Warmup iterations before measuring | `2` |
+| `measure_runs` | Measurement iterations | `7` |
+| `max_rounds` | Maximum optimization rounds | `7` |
+| `bench_timeout_sec` | Query timeout in seconds | `30` |
+| `use_hypopg` | Enable HypoPG hypothetical index testing | `false` |
+
+You can also override the query via the `TARGET_QUERY` environment variable.
+
+### Run (CLI)
+
+From the workspace root:
+
+```bash
+cargo build
+cargo run
+```
+
+The optimizer will:
+1. Collect schema information (column stats, indexes, foreign keys, constraints)
+2. Run a baseline benchmark of your query
+3. Iterate through optimization phases, generating and evaluating candidates
+4. Write a markdown report to `optimization_report.md`
 
 ## Overview
 
@@ -51,12 +110,14 @@ let report = engine.generate_report(&session_id).await?;
 
 ## Optimization Phases
 
-1. **IndexFocused** — Composite indexes, covering indexes, partial indexes
-2. **QueryRewrite** — Subquery to JOIN, EXISTS vs IN, CTE optimization
-3. **Combined** — Combines the best strategies from previous phases
-4. **Aggressive** — Denormalization hints, materialized expressions, major restructuring
+| Phase | Focus |
+|---|---|
+| **IndexFocused** | Composite indexes, covering indexes, partial indexes |
+| **QueryRewrite** | Subquery to JOIN, EXISTS vs IN, CTE optimization |
+| **Combined** | Combines the best strategies from previous phases |
+| **Aggressive** | Denormalization hints, materialized expressions, major restructuring |
 
-Phase transitions happen automatically after 2 consecutive rounds without improvement.
+The strategy automatically transitions after 2 consecutive rounds without improvement.
 
 ## Modules
 

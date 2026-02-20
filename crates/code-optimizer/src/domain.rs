@@ -1,0 +1,488 @@
+use anyhow::{Result, bail};
+use async_trait::async_trait;
+use optimization_framework::{Domain, EvalResult, FailureReason, RoundContext};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Mutex;
+use tracing::{info, warn};
+
+use crate::evaluator::{self, Evaluator};
+use crate::git::GitManager;
+use crate::prompts;
+use crate::runner::{self, CliRunner};
+use crate::types::*;
+
+/// The code optimization domain.
+///
+/// Uses CLI-based LLMs (Claude Code / Codex) to audit and remediate code,
+/// with evaluation via static analysis and/or LLM audit.
+pub struct CodeDomain {
+    git: Arc<Mutex<GitManager>>,
+    remediation_runner: Box<dyn CliRunner>,
+    evaluator: Box<dyn Evaluator>,
+    cli_timeout: Duration,
+}
+
+impl CodeDomain {
+    pub async fn new(config: &CodeConfig) -> Result<Self> {
+        let git = GitManager::initialize(&config.workdir, &config.branch).await?;
+        let remediation_runner = runner::create_runner(&config.remediation_provider)?;
+        let evaluator = evaluator::create_evaluator(config)?;
+
+        Ok(Self {
+            git: Arc::new(Mutex::new(git)),
+            remediation_runner,
+            evaluator,
+            cli_timeout: Duration::from_secs(config.cli_timeout_sec),
+        })
+    }
+}
+
+#[async_trait]
+impl Domain for CodeDomain {
+    type Config = CodeConfig;
+    type State = CodeState;
+    type Candidate = CodeCandidate;
+    type Metrics = CodeMetrics;
+    type Phase = CodePhase;
+
+    async fn initialize(
+        &self,
+        config: &Self::Config,
+    ) -> Result<(Self::State, EvalResult<Self::Metrics>)> {
+        info!("Initializing code optimizer...");
+
+        let git = self.git.lock().await;
+
+        // Resolve target globs
+        let target_files = resolve_globs(&config.target, &config.exclude, git.workdir())?;
+        if target_files.is_empty() {
+            bail!("No files matched the target globs: {:?}", config.target);
+        }
+        info!("Found {} target files", target_files.len());
+
+        // Hash baseline files
+        let baseline_file_hashes =
+            GitManager::hash_files(git.workdir(), &target_files).await?;
+
+        let baseline_commit = git.baseline_commit().map(|s| s.to_string());
+
+        let state = CodeState {
+            target_files: target_files.clone(),
+            baseline_file_hashes,
+            baseline_commit,
+        };
+
+        // Run baseline evaluation
+        info!("Running baseline evaluation...");
+        let baseline_metrics = self
+            .evaluator
+            .evaluate(git.workdir(), &target_files, "")
+            .await?;
+
+        info!(
+            "Baseline: weighted_issues={:.1}, quality_score={:.1}, issues={}",
+            baseline_metrics.issue_count,
+            baseline_metrics.quality_score,
+            baseline_metrics.issues.len(),
+        );
+
+        let baseline_result = EvalResult {
+            id: 0,
+            name: "baseline".to_string(),
+            analysis: format!(
+                "Baseline: {} issues found (weighted: {:.1})",
+                baseline_metrics.issues.len(),
+                baseline_metrics.issue_count,
+            ),
+            metrics: Some(baseline_metrics),
+            is_valid: true,
+            failure_reason: FailureReason::None,
+            improvement_pct: None,
+            category: None,
+        };
+
+        Ok((state, baseline_result))
+    }
+
+    async fn generate_candidates(
+        &self,
+        ctx: &RoundContext<'_, Self>,
+    ) -> Result<Vec<Self::Candidate>> {
+        let git = self.git.lock().await;
+
+        // Get current best metrics to know what issues remain
+        let current_issues = ctx
+            .current_best
+            .metrics
+            .as_ref()
+            .map(|m| m.issues.as_slice())
+            .unwrap_or(&[]);
+
+        let best_diff = ctx
+            .current_best
+            .metrics
+            .as_ref()
+            .map(|m| m.applied_diff.as_str())
+            .unwrap_or("");
+
+        // Apply best diff so the LLM starts from the best known state
+        if !best_diff.is_empty() {
+            if let Err(e) = git.apply_diff(best_diff).await {
+                warn!("Failed to apply best diff, starting from baseline: {}", e);
+            }
+        }
+
+        // Build the remediation prompt with full history context
+        let history_context = ctx.history.to_context_string();
+
+        // Build a detailed log of ALL past attempts (not just failures)
+        // so the LLM knows exactly what was tried and what happened
+        let attempts_log = build_attempts_log(ctx.previous_attempts);
+
+        let prompt = prompts::build_remediation_prompt(
+            ctx.config,
+            &ctx.strategy.phase,
+            current_issues,
+            &history_context,
+            &attempts_log,
+            &ctx.state.target_files,
+        );
+
+        // Run remediation - the LLM edits files directly
+        let result = self
+            .remediation_runner
+            .run_remediation(
+                git.workdir(),
+                &prompt,
+                &ctx.state.target_files,
+                self.cli_timeout,
+            )
+            .await;
+
+        // Capture the diff (cumulative from baseline) and revert
+        let cumulative_diff = git.capture_and_revert().await?;
+
+        if cumulative_diff.trim().is_empty() {
+            match result {
+                Ok(_) => {
+                    warn!("Remediation produced no file changes");
+                    return Ok(Vec::new());
+                }
+                Err(e) => {
+                    warn!("Remediation failed: {}", e);
+                    return Ok(Vec::new());
+                }
+            }
+        }
+
+        let files_modified = GitManager::files_in_diff(&cumulative_diff);
+        let analysis = result.unwrap_or_else(|e| format!("Remediation error: {}", e));
+
+        let candidate = CodeCandidate {
+            name: format!("round-{}-{:?}", ctx.round, ctx.strategy.phase),
+            analysis: truncate_string(&analysis, 1000),
+            diff: cumulative_diff,
+            optimization_type: Some(format!("{:?}", ctx.strategy.phase)),
+            files_modified,
+        };
+
+        Ok(vec![candidate])
+    }
+
+    async fn evaluate(
+        &self,
+        _config: &Self::Config,
+        state: &Self::State,
+        candidate: &Self::Candidate,
+        baseline_metric: f64,
+        attempt_id: usize,
+    ) -> Result<EvalResult<Self::Metrics>> {
+        let git = self.git.lock().await;
+
+        // Apply the candidate diff
+        if let Err(e) = git.apply_diff(&candidate.diff).await {
+            return Ok(EvalResult {
+                id: attempt_id,
+                name: candidate.name.clone(),
+                analysis: format!("Failed to apply diff: {}", e),
+                metrics: None,
+                is_valid: false,
+                failure_reason: FailureReason::Runtime(format!("Diff apply failed: {}", e)),
+                improvement_pct: None,
+                category: candidate.optimization_type.clone(),
+            });
+        }
+
+        // Evaluate the modified code
+        let eval_result = self
+            .evaluator
+            .evaluate(git.workdir(), &state.target_files, &candidate.diff)
+            .await;
+
+        // Always revert after evaluation
+        git.revert_to_baseline().await?;
+
+        match eval_result {
+            Ok(metrics) => {
+                let candidate_metric = metrics.issue_count;
+                let improvement_pct = if baseline_metric > 0.0 {
+                    ((baseline_metric - candidate_metric) / baseline_metric) * 100.0
+                } else if candidate_metric == 0.0 {
+                    0.0
+                } else {
+                    -100.0
+                };
+
+                info!(
+                    "Candidate '{}': issues={:.1} (was {:.1}), improvement={:+.1}%",
+                    candidate.name, candidate_metric, baseline_metric, improvement_pct,
+                );
+
+                Ok(EvalResult {
+                    id: attempt_id,
+                    name: candidate.name.clone(),
+                    analysis: candidate.analysis.clone(),
+                    metrics: Some(metrics),
+                    is_valid: true,
+                    failure_reason: FailureReason::None,
+                    improvement_pct: Some(improvement_pct),
+                    category: candidate.optimization_type.clone(),
+                })
+            }
+            Err(e) => {
+                warn!("Evaluation failed for '{}': {}", candidate.name, e);
+                Ok(EvalResult {
+                    id: attempt_id,
+                    name: candidate.name.clone(),
+                    analysis: format!("Evaluation error: {}", e),
+                    metrics: None,
+                    is_valid: false,
+                    failure_reason: FailureReason::Runtime(e.to_string()),
+                    improvement_pct: None,
+                    category: candidate.optimization_type.clone(),
+                })
+            }
+        }
+    }
+
+    fn generate_report(
+        &self,
+        _config: &Self::Config,
+        _state: &Self::State,
+        baseline: &EvalResult<Self::Metrics>,
+        best: &EvalResult<Self::Metrics>,
+        attempts: &[EvalResult<Self::Metrics>],
+    ) -> Result<String> {
+        crate::report::generate_report(baseline, best, attempts)
+    }
+
+    fn primary_metric(metrics: &Self::Metrics) -> f64 {
+        metrics.issue_count
+    }
+
+    fn initial_phase(&self) -> Self::Phase {
+        CodePhase::SecurityAudit
+    }
+
+    fn next_phase(&self, current: &Self::Phase) -> Option<Self::Phase> {
+        match current {
+            CodePhase::SecurityAudit => Some(CodePhase::CodeQuality),
+            CodePhase::CodeQuality => Some(CodePhase::Performance),
+            CodePhase::Performance => Some(CodePhase::Combined),
+            CodePhase::Combined => None,
+        }
+    }
+
+    fn max_rounds(&self, config: &Self::Config) -> usize {
+        config.max_rounds
+    }
+
+    fn min_improvement_threshold(&self, config: &Self::Config) -> f64 {
+        config.min_improvement_threshold
+    }
+
+    fn generation_retries(&self) -> usize {
+        2
+    }
+
+    fn phase_transition_threshold(&self) -> usize {
+        2
+    }
+
+    fn should_stop(&self, ctx: &RoundContext<'_, Self>) -> Option<String> {
+        check_convergence(ctx)
+    }
+
+    fn candidate_info(candidate: &Self::Candidate) -> (String, Option<String>) {
+        (candidate.name.clone(), candidate.optimization_type.clone())
+    }
+}
+
+// --- Helpers ---
+
+fn resolve_globs(
+    targets: &[String],
+    excludes: &[String],
+    workdir: &std::path::Path,
+) -> Result<Vec<String>> {
+    let mut files = Vec::new();
+
+    for pattern in targets {
+        let full_pattern = workdir.join(pattern).to_string_lossy().to_string();
+        for entry in glob::glob(&full_pattern)? {
+            if let Ok(path) = entry {
+                if path.is_file() {
+                    // Get relative path from workdir
+                    if let Ok(rel) = path.strip_prefix(workdir) {
+                        let rel_str = rel.to_string_lossy().to_string();
+
+                        // Check excludes
+                        let excluded = excludes.iter().any(|ex| {
+                            let ex_pattern =
+                                workdir.join(ex).to_string_lossy().to_string();
+                            glob::Pattern::new(&ex_pattern)
+                                .map(|p| p.matches_path(&path))
+                                .unwrap_or(false)
+                        });
+
+                        if !excluded {
+                            files.push(rel_str);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
+/// Check whether the optimization has converged and should stop.
+///
+/// Returns `Some(reason)` if converged, `None` if we should keep going.
+///
+/// Three convergence conditions:
+/// 1. **Quality target reached** — quality_score >= quality_target (default 90)
+/// 2. **Score stagnation** — the last N scores are within tolerance of each other,
+///    meaning the LLM is finding roughly the same issues every time
+/// 3. **Only low-severity issues remain** — no critical/high/medium issues left,
+///    further optimization would be chasing noise
+fn check_convergence(ctx: &RoundContext<'_, CodeDomain>) -> Option<String> {
+    let config = ctx.config;
+
+    // Check 1: quality target reached
+    if let Some(ref metrics) = ctx.current_best.metrics {
+        if metrics.quality_score >= config.quality_target {
+            return Some(format!(
+                "quality score {:.0} >= target {:.0}",
+                metrics.quality_score, config.quality_target
+            ));
+        }
+
+        // Check 3: only low-severity issues remain
+        let has_actionable = metrics.issues.iter().any(|i| {
+            matches!(
+                i.severity,
+                IssueSeverity::Critical | IssueSeverity::High | IssueSeverity::Medium
+            )
+        });
+        if !has_actionable && !metrics.issues.is_empty() {
+            return Some(format!(
+                "only {0} low/info issues remain — not worth chasing",
+                metrics.issues.len()
+            ));
+        }
+    }
+
+    // Check 2: score stagnation across recent attempts
+    let window = config.stagnation_window;
+    let tolerance = config.stagnation_tolerance;
+    if ctx.previous_attempts.len() >= window {
+        let recent_scores: Vec<f64> = ctx
+            .previous_attempts
+            .iter()
+            .rev()
+            .take(window)
+            .filter_map(|a| a.metrics.as_ref().map(|m| m.issue_count))
+            .collect();
+
+        if recent_scores.len() == window {
+            let min = recent_scores.iter().cloned().fold(f64::MAX, f64::min);
+            let max = recent_scores.iter().cloned().fold(f64::MIN, f64::max);
+            let spread = max - min;
+
+            if spread <= tolerance {
+                return Some(format!(
+                    "score stagnated (last {} scores within {:.1} of each other: {:.1}..{:.1})",
+                    window, spread, min, max,
+                ));
+            }
+        }
+    }
+
+    None
+}
+
+fn truncate_string(s: &str, max_len: usize) -> String {
+    if s.len() <= max_len {
+        s.to_string()
+    } else {
+        format!("{}...", &s[..max_len])
+    }
+}
+
+/// Build a detailed log of ALL past attempts for the LLM prompt.
+///
+/// This is the key anti-loop mechanism: the LLM sees exactly what was tried,
+/// what files were changed, whether it improved or regressed, and why failures happened.
+fn build_attempts_log(attempts: &[EvalResult<CodeMetrics>]) -> String {
+    if attempts.is_empty() {
+        return String::new();
+    }
+
+    let mut log = String::new();
+
+    for attempt in attempts {
+        let status = if !attempt.is_valid {
+            format!("FAILED ({})", attempt.failure_reason)
+        } else if let Some(pct) = attempt.improvement_pct {
+            if pct > 0.0 {
+                format!("IMPROVED by {:.1}%", pct)
+            } else if pct < 0.0 {
+                format!("REGRESSED by {:.1}%", pct.abs())
+            } else {
+                "NO CHANGE".to_string()
+            }
+        } else {
+            "EVALUATED".to_string()
+        };
+
+        log.push_str(&format!("- Round '{}': {}\n", attempt.name, status));
+
+        // Show what files were modified (from the diff in metrics)
+        if let Some(ref metrics) = attempt.metrics {
+            let files = crate::git::GitManager::files_in_diff(&metrics.applied_diff);
+            if !files.is_empty() {
+                log.push_str(&format!(
+                    "  Files changed: {}\n",
+                    files.join(", ")
+                ));
+            }
+            log.push_str(&format!(
+                "  Result: {:.1} weighted issues (quality={:.0})\n",
+                metrics.issue_count, metrics.quality_score,
+            ));
+        }
+
+        // Show a summary of what was attempted
+        if !attempt.analysis.is_empty() {
+            let summary = truncate_string(&attempt.analysis, 200);
+            log.push_str(&format!("  What was tried: {}\n", summary));
+        }
+    }
+
+    log
+}

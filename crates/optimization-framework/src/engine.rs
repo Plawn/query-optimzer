@@ -17,6 +17,8 @@ pub struct RoundResult {
     pub candidates_tested: usize,
     pub improvement_found: bool,
     pub finished: bool,
+    /// If the domain signalled early stop, this contains the reason.
+    pub stop_reason: Option<String>,
 }
 
 /// The main generic optimization engine, parameterized by Domain and SessionStore.
@@ -134,6 +136,7 @@ impl<D: Domain, S: SessionStore<D>> OptimizationEngine<D, S> {
                 candidates_tested: 0,
                 improvement_found: false,
                 finished: true,
+                stop_reason: None,
             });
         }
 
@@ -156,6 +159,21 @@ impl<D: Domain, S: SessionStore<D>> OptimizationEngine<D, S> {
             previous_attempts: &session.state.attempts,
             round,
         };
+
+        // Check domain-level convergence before generating candidates
+        if let Some(reason) = self.domain.should_stop(&round_ctx) {
+            info!("Domain signalled early stop: {}", reason);
+            session.status = SessionStatus::Completed;
+            session.updated_at = Utc::now();
+            self.store.update(session_id, session).await?;
+            return Ok(RoundResult {
+                round,
+                candidates_tested: 0,
+                improvement_found: false,
+                finished: true,
+                stop_reason: Some(reason),
+            });
+        }
 
         // Generate candidates with retry
         let retries = self.domain.generation_retries();
@@ -197,6 +215,7 @@ impl<D: Domain, S: SessionStore<D>> OptimizationEngine<D, S> {
                 candidates_tested: 0,
                 improvement_found: false,
                 finished: false,
+                stop_reason: None,
             });
         }
 
@@ -312,6 +331,7 @@ impl<D: Domain, S: SessionStore<D>> OptimizationEngine<D, S> {
             candidates_tested,
             improvement_found: round_improvement.is_some(),
             finished,
+            stop_reason: None,
         })
     }
 

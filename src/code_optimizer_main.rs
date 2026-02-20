@@ -1,0 +1,67 @@
+use anyhow::Result;
+use std::sync::Arc;
+use tracing::info;
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
+
+use code_optimizer::{
+    CodeDomain, ConsoleProgress, InMemorySessionStore, OptimizationEngine, ProgressCallback,
+    load_config,
+};
+
+fn init_logging() {
+    tracing_subscriber::registry()
+        .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with(tracing_subscriber::fmt::layer().compact())
+        .init();
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    init_logging();
+
+    let config = load_config()?;
+    info!("Starting Code Optimizer");
+    info!("Targets: {:?}", config.target);
+    info!("Providers: audit={}, remediation={}", config.audit_provider, config.remediation_provider);
+
+    let domain = CodeDomain::new(&config).await?;
+    let store = InMemorySessionStore::new();
+    let engine = OptimizationEngine::new(domain, store);
+
+    let progress: Arc<dyn ProgressCallback<CodeDomain>> = Arc::new(ConsoleProgress);
+    let session_id = engine.start(config.clone(), Some(progress.clone())).await?;
+
+    info!("Session started: {}", session_id);
+
+    let result = engine
+        .run_to_completion(&session_id, Some(progress), None)
+        .await?;
+
+    info!("Generating report...");
+    let report_content = engine.generate_report(&session_id).await?;
+    std::fs::write("code_optimization_report.md", &report_content)?;
+    info!("Report written to code_optimization_report.md");
+
+    // Print final summary
+    if let (Some(baseline_metrics), Some(best_metrics)) =
+        (result.baseline.metrics.as_ref(), result.best.metrics.as_ref())
+    {
+        info!("=== Final Summary ===");
+        info!(
+            "Baseline: {:.1} weighted issues, quality={:.0}",
+            baseline_metrics.issue_count, baseline_metrics.quality_score,
+        );
+        info!(
+            "Best:     {:.1} weighted issues, quality={:.0}",
+            best_metrics.issue_count, best_metrics.quality_score,
+        );
+        info!("Improvement: {:.1}%", result.improvement_pct);
+        info!("Rounds: {}, Candidates: {}", result.total_rounds, result.total_candidates);
+
+        if !best_metrics.applied_diff.is_empty() {
+            info!("Best diff available in report. Apply with: git apply <diff-file>");
+        }
+    }
+
+    Ok(())
+}

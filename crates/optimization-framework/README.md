@@ -123,6 +123,10 @@ Generic evaluation result carrying optional metrics, validation status, failure 
 
 Trait for receiving real-time progress updates (round start, candidate evaluated, phase transition, completion).
 
+## Implementing a New Domain
+
+See the [Tutorial](TUTORIAL.md) for a complete step-by-step guide covering all 5 associated types, each `Domain` trait method, common pitfalls, and a reference to the SQL implementation as a concrete example.
+
 ## Dependencies
 
 Minimal — no domain-specific dependencies:

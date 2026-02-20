@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/optimization-framework", "crates/llm-utils", "crates/sql-optimizer"]
+members = ["crates/optimization-framework", "crates/llm-utils", "crates/sql-optimizer", "crates/code-optimizer"]
 
 [package]
 name = "sql-optimizer-cli"
@@ -12,9 +12,14 @@ readme = "README.md"
 name = "sql-optimizer"
 path = "src/main.rs"
 
+[[bin]]
+name = "code-optimizer"
+path = "src/code_optimizer_main.rs"
+
 [dependencies]
 optimization-framework = { path = "crates/optimization-framework" }
 sql-optimizer = { path = "crates/sql-optimizer" }
+code-optimizer = { path = "crates/code-optimizer" }
 tokio = { version = "1", features = ["full"] }
 anyhow = "1.0"
 tracing = "0.1"
