@@ -7,7 +7,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tracing::{debug, info, warn};
 
-use crate::types::AuditResult;
+use crate::types::{AuditResult, RemediationResult};
 
 /// Callback invoked for each line of CLI output during remediation.
 pub type LineCallback = Arc<dyn Fn(&str) + Send + Sync>;
@@ -32,7 +32,8 @@ pub trait CliRunner: Send + Sync {
         files: &[String],
         timeout: Duration,
         on_output: Option<&LineCallback>,
-    ) -> Result<String>;
+        resume_session_id: Option<&str>,
+    ) -> Result<RemediationResult>;
 
     fn name(&self) -> &str;
 }
@@ -183,7 +184,8 @@ impl CliRunner for ClaudeRunner {
         files: &[String],
         timeout: Duration,
         on_output: Option<&LineCallback>,
-    ) -> Result<String> {
+        resume_session_id: Option<&str>,
+    ) -> Result<RemediationResult> {
         info!("Running Claude Code remediation...");
 
         let full_prompt = if files.is_empty() {
@@ -192,17 +194,27 @@ impl CliRunner for ClaudeRunner {
             format!("{}\n\nTarget files:\n{}", prompt, files.join("\n"))
         };
 
+        let mut args: Vec<&str> = vec![
+            "--output-format", "json",
+            "--allowedTools", "Edit,Write,Read,Glob,Grep",
+            "--max-turns", "10",
+        ];
+
+        // Resume from previous session if available
+        if let Some(sid) = resume_session_id {
+            args.push("--resume");
+            args.push(sid);
+            info!("Resuming Claude session: {}", sid);
+        }
+
+        // With --output-format json, output is buffered (no real-time streaming).
+        // We fire the callback post-hoc after parsing the result.
         let output = Self::spawn_claude(
             workdir,
             &full_prompt,
-            &[
-                "--allowedTools",
-                "Edit,Write,Read,Glob,Grep",
-                "--max-turns",
-                "10",
-            ],
+            &args,
             timeout,
-            on_output,
+            None, // no streaming callback — output is JSON
         )
         .await?;
 
@@ -217,7 +229,21 @@ impl CliRunner for ClaudeRunner {
             "Claude remediation complete ({} bytes output)",
             stdout.len()
         );
-        Ok(stdout.to_string())
+
+        // Parse JSON envelope for result text and session_id
+        let (result_text, session_id) = parse_claude_remediation_output(&stdout);
+
+        // Fire callback post-hoc with lines from the result
+        if let Some(cb) = on_output {
+            for line in result_text.lines() {
+                cb(line);
+            }
+        }
+
+        Ok(RemediationResult {
+            output: result_text,
+            session_id,
+        })
     }
 
     fn name(&self) -> &str {
@@ -366,7 +392,8 @@ impl CliRunner for CodexRunner {
         files: &[String],
         timeout: Duration,
         on_output: Option<&LineCallback>,
-    ) -> Result<String> {
+        _resume_session_id: Option<&str>,
+    ) -> Result<RemediationResult> {
         info!("Running Codex remediation...");
 
         let full_prompt = if files.is_empty() {
@@ -380,7 +407,10 @@ impl CliRunner for CodexRunner {
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         debug!("Codex remediation complete ({} bytes output)", stdout.len());
-        Ok(stdout.to_string())
+        Ok(RemediationResult {
+            output: stdout.to_string(),
+            session_id: None, // Codex does not support session resume
+        })
     }
 
     fn name(&self) -> &str {
@@ -407,6 +437,29 @@ pub fn create_runner(provider: &str) -> Result<Box<dyn CliRunner>> {
 }
 
 // --- Output parsing ---
+
+/// Parse Claude `--output-format json` remediation output.
+///
+/// Extracts the `result` text and `session_id` from the JSON envelope.
+/// Falls back to raw text with no session_id if JSON parsing fails.
+fn parse_claude_remediation_output(raw: &str) -> (String, Option<String>) {
+    if let Ok(envelope) = serde_json::from_str::<serde_json::Value>(raw) {
+        let result_text = envelope
+            .get("result")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let session_id = envelope
+            .get("session_id")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        (result_text, session_id)
+    } else {
+        // JSON parsing failed — return raw text, no session_id
+        debug!("Failed to parse Claude JSON envelope, using raw output");
+        (raw.to_string(), None)
+    }
+}
 
 /// Parse Claude `--output-format json` output.
 ///

@@ -396,6 +396,17 @@ pub struct CodeMetrics {
     pub applied_diff: String,
 }
 
+// --- Remediation result ---
+
+/// Result from a remediation CLI run, including the LLM session ID for resume support.
+#[derive(Debug, Clone)]
+pub struct RemediationResult {
+    /// The text output from the remediation run.
+    pub output: String,
+    /// Session ID for resuming context (Claude only; None for Codex).
+    pub session_id: Option<String>,
+}
+
 // --- Audit result (from LLM) ---
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -23,6 +23,8 @@ pub struct CodeDomain {
     cli_timeout: Duration,
     progress: Option<Arc<dyn ProgressCallback<CodeDomain>>>,
     phases: Vec<CodePhase>,
+    /// Claude session ID for resuming context across rounds.
+    last_session_id: Mutex<Option<String>>,
 }
 
 impl CodeDomain {
@@ -45,6 +47,7 @@ impl CodeDomain {
             cli_timeout: Duration::from_secs(config.cli_timeout_sec),
             progress,
             phases: config.phases.clone(),
+            last_session_id: Mutex::new(None),
         })
     }
 
@@ -155,14 +158,6 @@ impl Domain for CodeDomain {
     ) -> Result<Vec<Self::Candidate>> {
         let git = self.git.lock().await;
 
-        // Get current best metrics to know what issues remain
-        let current_issues = ctx
-            .current_best
-            .metrics
-            .as_ref()
-            .map(|m| m.issues.as_slice())
-            .unwrap_or(&[]);
-
         let best_diff = ctx
             .current_best
             .metrics
@@ -170,24 +165,57 @@ impl Domain for CodeDomain {
             .map(|m| m.applied_diff.as_str())
             .unwrap_or("");
 
-        // Apply best diff so the LLM starts from the best known state
+        // [A] Ensure tree is at best state (clean slate, then apply best)
+        git.revert_to_baseline().await?;
         if !best_diff.is_empty() {
             if let Err(e) = git.apply_diff(best_diff).await {
                 warn!("Failed to apply best diff, starting from baseline: {}", e);
             }
         }
 
-        // Build the remediation prompt with full history context
-        let history_context = ctx.history.to_context_string();
+        // [C] FRESH AUDIT on current best state
+        let fresh_issues = match self
+            .evaluator
+            .evaluate(git.workdir(), &ctx.state.target_files, best_diff)
+            .await
+        {
+            Ok(metrics) => {
+                info!(
+                    "Pre-audit: {} issues, quality={:.0}",
+                    metrics.issues.len(),
+                    metrics.quality_score
+                );
+                if let Some(ref p) = self.progress {
+                    for issue in &metrics.issues {
+                        p.on_live_output(
+                            "pre-audit",
+                            &format!(
+                                "[{:?}] [{}] {}",
+                                issue.severity, issue.category, issue.message
+                            ),
+                        );
+                    }
+                }
+                metrics.issues
+            }
+            Err(e) => {
+                warn!("Pre-audit failed, using stale issues: {}", e);
+                ctx.current_best
+                    .metrics
+                    .as_ref()
+                    .map(|m| m.issues.clone())
+                    .unwrap_or_default()
+            }
+        };
 
-        // Build a detailed log of ALL past attempts (not just failures)
-        // so the LLM knows exactly what was tried and what happened
+        // Build the remediation prompt with FRESH issues
+        let history_context = ctx.history.to_context_string();
         let attempts_log = build_attempts_log(ctx.previous_attempts);
 
         let prompt = prompts::build_remediation_prompt(
             ctx.config,
             &ctx.strategy.phase,
-            current_issues,
+            &fresh_issues,
             &history_context,
             &attempts_log,
             &ctx.state.target_files,
@@ -199,7 +227,10 @@ impl Domain for CodeDomain {
             Arc::new(move |line: &str| p.on_live_output("remediation", line)) as LineCallback
         });
 
-        // Run remediation - the LLM edits files directly
+        // [B] Get session_id for resume
+        let session_id = self.last_session_id.lock().await.clone();
+
+        // Run remediation with resume
         let result = self
             .remediation_runner
             .run_remediation(
@@ -208,13 +239,16 @@ impl Domain for CodeDomain {
                 &ctx.state.target_files,
                 self.cli_timeout,
                 line_cb.as_ref(),
+                session_id.as_deref(),
             )
             .await;
 
-        // Capture the diff (cumulative from baseline) and revert
-        let cumulative_diff = git.capture_and_revert().await?;
+        // [A] Capture diff WITHOUT reverting — tree stays dirty for evaluate()
+        let cumulative_diff = git.capture_diff().await?;
 
         if cumulative_diff.trim().is_empty() {
+            // Don't update session_id on empty results — retry should not
+            // resume a session whose context assumed edits that didn't stick.
             match result {
                 Ok(_) => {
                     warn!("Remediation produced no file changes");
@@ -227,8 +261,17 @@ impl Domain for CodeDomain {
             }
         }
 
+        // [B] Store new session_id only after confirming we have a real diff
+        if let Ok(ref rem) = result {
+            if let Some(ref sid) = rem.session_id {
+                *self.last_session_id.lock().await = Some(sid.clone());
+            }
+        }
+
         let files_modified = GitManager::files_in_diff(&cumulative_diff);
-        let analysis = result.unwrap_or_else(|e| format!("Remediation error: {}", e));
+        let analysis = result
+            .map(|r| r.output)
+            .unwrap_or_else(|e| format!("Remediation error: {}", e));
 
         let candidate = CodeCandidate {
             name: format!("round-{}-{:?}", ctx.round, ctx.strategy.phase),
@@ -251,28 +294,16 @@ impl Domain for CodeDomain {
     ) -> Result<EvalResult<Self::Metrics>> {
         let git = self.git.lock().await;
 
-        // Apply the candidate diff
-        if let Err(e) = git.apply_diff(&candidate.diff).await {
-            return Ok(EvalResult {
-                id: attempt_id,
-                name: candidate.name.clone(),
-                analysis: format!("Failed to apply diff: {}", e),
-                metrics: None,
-                is_valid: false,
-                failure_reason: FailureReason::Runtime(format!("Diff apply failed: {}", e)),
-                improvement_pct: None,
-                category: candidate.optimization_type.clone(),
-            });
-        }
+        // [A] Tree already has candidate changes from generate_candidates().
+        // No apply_diff needed — just evaluate the current state.
 
-        // Evaluate the modified code
         let eval_result = self
             .evaluator
             .evaluate(git.workdir(), &state.target_files, &candidate.diff)
             .await;
 
-        // Always revert after evaluation
-        git.revert_to_baseline().await?;
+        // [A] DON'T revert — next generate_candidates() handles cleanup via
+        // revert_to_baseline() at the start.
 
         match eval_result {
             Ok(metrics) => {
