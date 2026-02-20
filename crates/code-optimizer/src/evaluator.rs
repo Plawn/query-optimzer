@@ -47,6 +47,7 @@ impl StaticAnalysisEvaluator {
             Command::new(&cmd.command)
                 .args(&cmd.args)
                 .current_dir(workdir)
+                .kill_on_drop(true)
                 .output(),
         )
         .await
@@ -153,16 +154,20 @@ impl Evaluator for StaticAnalysisEvaluator {
         current_diff: &str,
     ) -> Result<CodeMetrics> {
         let mut tool_results = Vec::new();
+        let mut succeeded_cmds = Vec::new();
         for cmd in &self.commands {
             match self.run_command(workdir, cmd).await {
-                Ok(result) => tool_results.push(result),
+                Ok(result) => {
+                    tool_results.push(result);
+                    succeeded_cmds.push(cmd.clone());
+                }
                 Err(e) => {
                     warn!("Static analysis '{}' failed: {}", cmd.name, e);
                 }
             }
         }
 
-        let issues = self.parse_issues(&tool_results, &self.commands);
+        let issues = self.parse_issues(&tool_results, &succeeded_cmds);
         let breakdown = IssueSeverityBreakdown::from_issues(&issues);
         let issue_count = breakdown.weighted_count();
         let quality_score = (100.0 - issue_count * 2.0).max(0.0).min(100.0);

@@ -7,6 +7,14 @@ target:
 # Files to exclude
 exclude: []
 
+# Analysis phases to run, in order (required, error if empty)
+# Valid: security_audit, code_quality, performance, bug_detection, combined
+phases:
+  - security_audit
+  - code_quality
+  - performance
+  - combined
+
 # LLM providers
 audit_provider: codex
 remediation_provider: claude

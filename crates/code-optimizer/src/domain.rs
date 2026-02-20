@@ -1,6 +1,6 @@
 use anyhow::{Result, bail};
 use async_trait::async_trait;
-use optimization_framework::{Domain, EvalResult, FailureReason, RoundContext};
+use optimization_framework::{Domain, EvalResult, FailureReason, ProgressCallback, RoundContext};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -9,7 +9,7 @@ use tracing::{info, warn};
 use crate::evaluator::{self, Evaluator};
 use crate::git::GitManager;
 use crate::prompts;
-use crate::runner::{self, CliRunner};
+use crate::runner::{self, CliRunner, LineCallback};
 use crate::types::*;
 
 /// The code optimization domain.
@@ -21,10 +21,19 @@ pub struct CodeDomain {
     remediation_runner: Box<dyn CliRunner>,
     evaluator: Box<dyn Evaluator>,
     cli_timeout: Duration,
+    progress: Option<Arc<dyn ProgressCallback<CodeDomain>>>,
+    phases: Vec<CodePhase>,
 }
 
 impl CodeDomain {
-    pub async fn new(config: &CodeConfig) -> Result<Self> {
+    pub async fn new(
+        config: &CodeConfig,
+        progress: Option<Arc<dyn ProgressCallback<CodeDomain>>>,
+    ) -> Result<Self> {
+        if config.phases.is_empty() {
+            bail!("'phases' must not be empty. Specify at least one phase (e.g. security_audit, code_quality, performance, bug_detection, combined).");
+        }
+
         let git = GitManager::initialize(&config.workdir, &config.branch).await?;
         let remediation_runner = runner::create_runner(&config.remediation_provider)?;
         let evaluator = evaluator::create_evaluator(config)?;
@@ -34,7 +43,31 @@ impl CodeDomain {
             remediation_runner,
             evaluator,
             cli_timeout: Duration::from_secs(config.cli_timeout_sec),
+            progress,
+            phases: config.phases.clone(),
         })
+    }
+
+    /// Apply the best optimization result and commit it on the work branch.
+    /// Returns (branch_name, commit_hash).
+    pub async fn apply_best_result(&self, diff: &str, summary: &str) -> Result<(String, String)> {
+        let git = self.git.lock().await;
+
+        if diff.is_empty() {
+            bail!("No diff to apply");
+        }
+
+        git.apply_diff(diff).await?;
+
+        let message = format!(
+            "code-optimizer: apply best optimization result\n\n{}",
+            summary
+        );
+        let commit_hash = git.commit_changes(&message).await?;
+        let branch = git.current_branch().await?;
+
+        info!("Committed best result on branch '{}': {}", branch, commit_hash);
+        Ok((branch, commit_hash))
     }
 }
 
@@ -160,6 +193,12 @@ impl Domain for CodeDomain {
             &ctx.state.target_files,
         );
 
+        // Build a line callback from progress for live output streaming
+        let line_cb: Option<LineCallback> = self.progress.as_ref().map(|p| {
+            let p = p.clone();
+            Arc::new(move |line: &str| p.on_live_output("remediation", line)) as LineCallback
+        });
+
         // Run remediation - the LLM edits files directly
         let result = self
             .remediation_runner
@@ -168,6 +207,7 @@ impl Domain for CodeDomain {
                 &prompt,
                 &ctx.state.target_files,
                 self.cli_timeout,
+                line_cb.as_ref(),
             )
             .await;
 
@@ -293,16 +333,12 @@ impl Domain for CodeDomain {
     }
 
     fn initial_phase(&self) -> Self::Phase {
-        CodePhase::SecurityAudit
+        self.phases[0].clone()
     }
 
     fn next_phase(&self, current: &Self::Phase) -> Option<Self::Phase> {
-        match current {
-            CodePhase::SecurityAudit => Some(CodePhase::CodeQuality),
-            CodePhase::CodeQuality => Some(CodePhase::Performance),
-            CodePhase::Performance => Some(CodePhase::Combined),
-            CodePhase::Combined => None,
-        }
+        let idx = self.phases.iter().position(|p| p == current)?;
+        self.phases.get(idx + 1).cloned()
     }
 
     fn max_rounds(&self, config: &Self::Config) -> usize {

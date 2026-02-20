@@ -4,10 +4,12 @@ use std::collections::HashMap;
 // --- Phases ---
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CodePhase {
     SecurityAudit,
     CodeQuality,
     Performance,
+    BugDetection,
     Combined,
 }
 
@@ -29,11 +31,27 @@ impl CodePhase {
                  N+1 patterns, missing caching opportunities, excessive copying, blocking \
                  calls in async contexts, and resource leaks."
             }
+            CodePhase::BugDetection => {
+                "Focus on bugs and logic errors: off-by-one errors, race conditions, null/None \
+                 dereferences, incorrect boundary conditions, wrong operator usage, missing \
+                 edge case handling, incorrect state transitions, and data corruption risks."
+            }
             CodePhase::Combined => {
                 "Apply a combined approach: address the most impactful remaining issues \
                  across all categories (security, quality, performance). Prioritize by \
                  severity and fix interconnected issues together."
             }
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "security_audit" => Some(Self::SecurityAudit),
+            "code_quality" => Some(Self::CodeQuality),
+            "performance" => Some(Self::Performance),
+            "bug_detection" => Some(Self::BugDetection),
+            "combined" => Some(Self::Combined),
+            _ => None,
         }
     }
 }
@@ -169,6 +187,10 @@ pub struct CodeConfig {
     /// Glob patterns for files to exclude
     #[serde(default)]
     pub exclude: Vec<String>,
+
+    /// Analysis phases to run, in order. Required (error if empty).
+    /// Valid values: security_audit, code_quality, performance, bug_detection, combined
+    pub phases: Vec<CodePhase>,
 
     /// Custom audit prompt (appended to the built-in prompt)
     #[serde(default)]

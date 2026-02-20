@@ -8,6 +8,7 @@ pub trait ProgressCallback<D: Domain>: Send + Sync {
     fn on_round_complete(&self, round: usize, best: &EvalResult<D::Metrics>);
     fn on_phase_transition(&self, new_phase: &D::Phase);
     fn on_complete(&self, result: &EngineResult<D>);
+    fn on_live_output(&self, _source: &str, _line: &str) {}
 }
 
 /// Result of a complete optimization run.

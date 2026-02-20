@@ -152,28 +152,117 @@ impl GitManager {
     /// Revert working tree to baseline (discard all uncommitted changes).
     pub async fn revert_to_baseline(&self) -> Result<()> {
         // Reset staged changes
+        let output = Command::new("git")
+            .args(["reset", "HEAD", "--quiet"])
+            .current_dir(&self.workdir)
+            .output()
+            .await?;
+        if !output.status.success() {
+            bail!(
+                "git reset failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+
+        // Discard unstaged changes
+        let output = Command::new("git")
+            .args(["checkout", "."])
+            .current_dir(&self.workdir)
+            .output()
+            .await?;
+        if !output.status.success() {
+            bail!(
+                "git checkout failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+
+        // Remove untracked files
+        let output = Command::new("git")
+            .args(["clean", "-fd", "--quiet"])
+            .current_dir(&self.workdir)
+            .output()
+            .await?;
+        if !output.status.success() {
+            bail!(
+                "git clean failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+
+        debug!("Reverted to baseline");
+        Ok(())
+    }
+
+    /// Capture the current diff from HEAD without reverting.
+    /// Returns the unified diff string.
+    pub async fn capture_diff(&self) -> Result<String> {
+        // Stage everything to capture new files too
+        Command::new("git")
+            .args(["add", "-A"])
+            .current_dir(&self.workdir)
+            .output()
+            .await?;
+
+        // Get diff of staged changes
+        let output = Command::new("git")
+            .args(["diff", "--cached"])
+            .current_dir(&self.workdir)
+            .output()
+            .await?;
+        let diff = String::from_utf8_lossy(&output.stdout).to_string();
+
+        // Unstage (but keep working tree changes)
         Command::new("git")
             .args(["reset", "HEAD", "--quiet"])
             .current_dir(&self.workdir)
             .output()
             .await?;
 
-        // Discard unstaged changes
+        debug!("Captured diff ({} bytes)", diff.len());
+        Ok(diff)
+    }
+
+    /// Commit all current changes with the given message.
+    /// Returns the commit hash.
+    pub async fn commit_changes(&self, message: &str) -> Result<String> {
         Command::new("git")
-            .args(["checkout", "."])
+            .args(["add", "-A"])
             .current_dir(&self.workdir)
             .output()
             .await?;
 
-        // Remove untracked files
-        Command::new("git")
-            .args(["clean", "-fd", "--quiet"])
+        let output = Command::new("git")
+            .args(["commit", "-m", message])
             .current_dir(&self.workdir)
             .output()
             .await?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            bail!("git commit failed: {}", stderr);
+        }
 
-        debug!("Reverted to baseline");
-        Ok(())
+        self.head_commit().await
+    }
+
+    /// Get the current HEAD commit hash.
+    pub async fn head_commit(&self) -> Result<String> {
+        let output = Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(&self.workdir)
+            .output()
+            .await?;
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+    }
+
+    /// Get the current branch name.
+    pub async fn current_branch(&self) -> Result<String> {
+        let output = Command::new("git")
+            .args(["rev-parse", "--abbrev-ref", "HEAD"])
+            .current_dir(&self.workdir)
+            .output()
+            .await?;
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
     }
 
     /// Parse file paths from a unified diff.

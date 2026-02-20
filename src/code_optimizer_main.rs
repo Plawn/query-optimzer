@@ -23,12 +23,13 @@ async fn main() -> Result<()> {
     info!("Starting Code Optimizer");
     info!("Targets: {:?}", config.target);
     info!("Providers: audit={}, remediation={}", config.audit_provider, config.remediation_provider);
-
-    let domain = CodeDomain::new(&config).await?;
-    let store = InMemorySessionStore::new();
-    let engine = OptimizationEngine::new(domain, store);
+    info!("Phases: {:?}", config.phases);
 
     let progress: Arc<dyn ProgressCallback<CodeDomain>> = Arc::new(ConsoleProgress);
+    let domain = Arc::new(CodeDomain::new(&config, Some(progress.clone())).await?);
+    let store = Arc::new(InMemorySessionStore::new());
+    let engine = OptimizationEngine::with_shared(domain.clone(), store);
+
     let session_id = engine.start(config.clone(), Some(progress.clone())).await?;
 
     info!("Session started: {}", session_id);
@@ -58,8 +59,26 @@ async fn main() -> Result<()> {
         info!("Improvement: {:.1}%", result.improvement_pct);
         info!("Rounds: {}, Candidates: {}", result.total_rounds, result.total_candidates);
 
-        if !best_metrics.applied_diff.is_empty() {
-            info!("Best diff available in report. Apply with: git apply <diff-file>");
+        // Apply best result and commit to work branch
+        if !best_metrics.applied_diff.is_empty() && result.improvement_pct > 0.0 {
+            let summary = format!(
+                "Improvement: {:.1}%, issues: {:.1} -> {:.1}, quality: {:.0} -> {:.0}",
+                result.improvement_pct,
+                baseline_metrics.issue_count,
+                best_metrics.issue_count,
+                baseline_metrics.quality_score,
+                best_metrics.quality_score,
+            );
+            match domain.apply_best_result(&best_metrics.applied_diff, &summary).await {
+                Ok((branch, commit)) => {
+                    info!("Best result committed on branch '{}': {}", branch, commit);
+                    info!("Create a PR with: gh pr create");
+                }
+                Err(e) => {
+                    info!("Could not commit best result: {}", e);
+                    info!("Best diff available in report. Apply with: git apply <diff-file>");
+                }
+            }
         }
     }
 

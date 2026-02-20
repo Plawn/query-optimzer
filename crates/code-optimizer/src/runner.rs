@@ -1,12 +1,16 @@
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tracing::{debug, info, warn};
 
 use crate::types::AuditResult;
+
+/// Callback invoked for each line of CLI output during remediation.
+pub type LineCallback = Arc<dyn Fn(&str) + Send + Sync>;
 
 /// Trait for CLI-based LLM runners (audit and remediation).
 #[async_trait]
@@ -27,6 +31,7 @@ pub trait CliRunner: Send + Sync {
         prompt: &str,
         files: &[String],
         timeout: Duration,
+        on_output: Option<&LineCallback>,
     ) -> Result<String>;
 
     fn name(&self) -> &str;
@@ -50,6 +55,7 @@ impl ClaudeRunner {
         prompt: &str,
         extra_args: &[&str],
         timeout: Duration,
+        on_output: Option<&LineCallback>,
     ) -> Result<std::process::Output> {
         let mut cmd = Command::new("claude");
         cmd.arg("-p")
@@ -94,6 +100,7 @@ impl ClaudeRunner {
             buf
         });
 
+        let cb = on_output.cloned();
         let stdout_handle = tokio::spawn(async move {
             let mut buf = String::new();
             let mut reader = BufReader::new(stdout_pipe);
@@ -103,6 +110,9 @@ impl ClaudeRunner {
                     Ok(0) => break,
                     Ok(_) => {
                         debug!("[claude] {}", line.trim_end());
+                        if let Some(ref cb) = cb {
+                            cb(line.trim_end());
+                        }
                         buf.push_str(&line);
                     }
                     Err(_) => break,
@@ -151,6 +161,7 @@ impl CliRunner for ClaudeRunner {
             &full_prompt,
             &["--output-format", "json", "--max-turns", "1"],
             timeout,
+            None,
         )
         .await?;
 
@@ -171,6 +182,7 @@ impl CliRunner for ClaudeRunner {
         prompt: &str,
         files: &[String],
         timeout: Duration,
+        on_output: Option<&LineCallback>,
     ) -> Result<String> {
         info!("Running Claude Code remediation...");
 
@@ -190,6 +202,7 @@ impl CliRunner for ClaudeRunner {
                 "10",
             ],
             timeout,
+            on_output,
         )
         .await?;
 
@@ -230,6 +243,7 @@ impl CodexRunner {
         prompt: &str,
         extra_args: &[&str],
         timeout: Duration,
+        on_output: Option<&LineCallback>,
     ) -> Result<std::process::Output> {
         let mut cmd = Command::new("codex");
         cmd.arg("exec")
@@ -276,6 +290,7 @@ impl CodexRunner {
         });
 
         // Stream stdout line-by-line, logging each at debug level
+        let cb = on_output.cloned();
         let stdout_handle = tokio::spawn(async move {
             let mut buf = String::new();
             let mut reader = BufReader::new(stdout_pipe);
@@ -285,6 +300,9 @@ impl CodexRunner {
                     Ok(0) => break,
                     Ok(_) => {
                         debug!("[codex] {}", line.trim_end());
+                        if let Some(ref cb) = cb {
+                            cb(line.trim_end());
+                        }
                         buf.push_str(&line);
                     }
                     Err(_) => break,
@@ -328,7 +346,7 @@ impl CliRunner for CodexRunner {
         };
 
         let output =
-            Self::spawn_codex(workdir, &full_prompt, &["--full-auto", "--json"], timeout).await?;
+            Self::spawn_codex(workdir, &full_prompt, &["--full-auto", "--json"], timeout, None).await?;
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         debug!("Codex audit raw output ({} bytes):\n{}", stdout.len(), stdout);
@@ -347,6 +365,7 @@ impl CliRunner for CodexRunner {
         prompt: &str,
         files: &[String],
         timeout: Duration,
+        on_output: Option<&LineCallback>,
     ) -> Result<String> {
         info!("Running Codex remediation...");
 
@@ -357,7 +376,7 @@ impl CliRunner for CodexRunner {
         };
 
         let output =
-            Self::spawn_codex(workdir, &full_prompt, &["--full-auto"], timeout).await?;
+            Self::spawn_codex(workdir, &full_prompt, &["--full-auto"], timeout, on_output).await?;
 
         let stdout = String::from_utf8_lossy(&output.stdout);
         debug!("Codex remediation complete ({} bytes output)", stdout.len());
@@ -423,7 +442,9 @@ fn parse_audit_output(raw: &str) -> Result<AuditResult> {
 
 fn text_to_audit_result(raw: &str) -> AuditResult {
     let issues = parse_text_issues(raw);
-    let quality_score = if issues.is_empty() {
+    let quality_score = if raw.trim().is_empty() {
+        0.0
+    } else if issues.is_empty() {
         100.0
     } else {
         let weighted: f64 = issues.iter().map(|i| i.severity.weight()).sum();

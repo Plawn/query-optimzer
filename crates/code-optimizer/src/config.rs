@@ -1,8 +1,8 @@
 use anyhow::{Context, Result};
 use std::env;
-use tracing::info;
+use tracing::{info, warn};
 
-use crate::types::CodeConfig;
+use crate::types::{CodeConfig, CodePhase};
 
 const DEFAULT_CONFIG_PATH: &str = "code-config.yaml";
 
@@ -57,11 +57,27 @@ pub fn load_config() -> Result<CodeConfig> {
         }
     }
 
-    info!("Config loaded: {} target patterns, provider={}/{}, max_rounds={}",
+    if let Ok(phases_str) = env::var("CODE_PHASES") {
+        let mut phases = Vec::new();
+        for name in phases_str.split(',') {
+            let name = name.trim();
+            if let Some(phase) = CodePhase::from_name(name) {
+                phases.push(phase);
+            } else {
+                warn!("Unknown phase '{}', skipping", name);
+            }
+        }
+        if !phases.is_empty() {
+            config.phases = phases;
+        }
+    }
+
+    info!("Config loaded: {} target patterns, provider={}/{}, max_rounds={}, phases={:?}",
         config.target.len(),
         config.audit_provider,
         config.remediation_provider,
         config.max_rounds,
+        config.phases,
     );
 
     Ok(config)
