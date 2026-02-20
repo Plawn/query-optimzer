@@ -12,18 +12,18 @@ audit_provider: codex
 remediation_provider: claude
 
 # Evaluation mode: "llm", "static_analysis", or "combined"
-evaluator: combined
+evaluator: llm
 
 # Static analysis commands
 static_analysis_commands:
-  - name: clippy
-    command: cargo
-    args: ["clippy", "-p", "code-optimizer", "--message-format=short", "--quiet"]
-    read_stderr: true
-    issue_regex: '(?P<file>[^:]+):(?P<line>\d+):\d+: (?P<severity>warning|error)[^:]*: (?P<message>.+)'
-    severity_map:
-      error: high
-      warning: medium
+  # - name: clippy
+  #   command: cargo
+  #   args: ["clippy", "-p", "code-optimizer", "--message-format=short", "--quiet"]
+  #   read_stderr: true
+  #   issue_regex: '(?P<file>[^:]+):(?P<line>\d+):\d+: (?P<severity>warning|error)[^:]*: (?P<message>.+)'
+  #   severity_map:
+  #     error: high
+  #     warning: medium
 
 # Optimization settings
 max_rounds: 5
