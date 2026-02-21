@@ -313,7 +313,7 @@ impl Domain for CodeDomain {
 
         let candidate = CodeCandidate {
             name: format!("round-{}-{:?}", ctx.round, ctx.strategy.phase),
-            analysis: truncate_string(&analysis, 1000),
+            analysis: crate::runner::truncate(&analysis, 1000),
             diff: cumulative_diff,
             optimization_type: Some(format!("{:?}", ctx.strategy.phase)),
             files_modified,
@@ -613,6 +613,7 @@ fn check_convergence(ctx: &RoundContext<'_, CodeDomain>) -> Option<String> {
     None
 }
 
+<<<<<<< Updated upstream
 fn truncate_string(s: &str, max_len: usize) -> String {
     if s.len() <= max_len {
         s.to_string()
@@ -620,6 +621,8 @@ fn truncate_string(s: &str, max_len: usize) -> String {
         format!("{}...", &s[..max_len])
     }
 }
+=======
+>>>>>>> Stashed changes
 
 /// Build a detailed log of ALL past attempts for the LLM prompt.
 ///
@@ -666,7 +669,7 @@ fn build_attempts_log(attempts: &[EvalResult<CodeMetrics>]) -> String {
 
         // Show a summary of what was attempted
         if !attempt.analysis.is_empty() {
-            let summary = truncate_string(&attempt.analysis, 200);
+            let summary = crate::runner::truncate(&attempt.analysis, 200);
             log.push_str(&format!("  What was tried: {}\n", summary));
         }
     }

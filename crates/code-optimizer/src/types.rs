@@ -166,6 +166,9 @@ fn default_stagnation_window() -> usize {
 fn default_stagnation_tolerance() -> f64 {
     5.0
 }
+fn default_audit_max_turns() -> usize {
+    5
+}
 fn default_audit_provider() -> String {
     "claude".to_string()
 }
@@ -255,6 +258,12 @@ pub struct CodeConfig {
     /// produce slightly different scores.
     #[serde(default = "default_stagnation_tolerance")]
     pub stagnation_tolerance: f64,
+
+    /// Max turns for the LLM audit pass. Default: 5.
+    /// Higher values give the LLM more turns to read files and detect
+    /// cross-file issues (e.g. duplication between modules).
+    #[serde(default = "default_audit_max_turns")]
+    pub audit_max_turns: usize,
 }
 
 // --- State ---

@@ -193,14 +193,16 @@ pub struct LlmAuditEvaluator {
     runner: Box<dyn CliRunner>,
     audit_prompt: String,
     timeout: Duration,
+    max_turns: usize,
 }
 
 impl LlmAuditEvaluator {
-    pub fn new(runner: Box<dyn CliRunner>, audit_prompt: String, timeout: Duration) -> Self {
+    pub fn new(runner: Box<dyn CliRunner>, audit_prompt: String, timeout: Duration, max_turns: usize) -> Self {
         Self {
             runner,
             audit_prompt,
             timeout,
+            max_turns,
         }
     }
 }
@@ -215,7 +217,7 @@ impl Evaluator for LlmAuditEvaluator {
     ) -> Result<CodeMetrics> {
         let audit_result = self
             .runner
-            .run_audit(workdir, &self.audit_prompt, target_files, self.timeout)
+            .run_audit(workdir, &self.audit_prompt, target_files, self.timeout, self.max_turns)
             .await?;
 
         info!("Audit summary: {}", audit_result.summary);
@@ -309,7 +311,7 @@ pub fn create_evaluator(config: &CodeConfig) -> Result<Box<dyn Evaluator>> {
         EvaluatorMode::Llm => {
             let runner = crate::runner::create_runner(&config.audit_provider)?;
             let prompt = crate::prompts::build_audit_prompt(config, &[]);
-            Ok(Box::new(LlmAuditEvaluator::new(runner, prompt, timeout)))
+            Ok(Box::new(LlmAuditEvaluator::new(runner, prompt, timeout, config.audit_max_turns)))
         }
         EvaluatorMode::Combined => {
             let static_eval = StaticAnalysisEvaluator::new(
@@ -318,7 +320,7 @@ pub fn create_evaluator(config: &CodeConfig) -> Result<Box<dyn Evaluator>> {
             );
             let runner = crate::runner::create_runner(&config.audit_provider)?;
             let prompt = crate::prompts::build_audit_prompt(config, &[]);
-            let llm_eval = LlmAuditEvaluator::new(runner, prompt, timeout);
+            let llm_eval = LlmAuditEvaluator::new(runner, prompt, timeout, config.audit_max_turns);
             Ok(Box::new(CombinedEvaluator::new(static_eval, llm_eval)))
         }
     }

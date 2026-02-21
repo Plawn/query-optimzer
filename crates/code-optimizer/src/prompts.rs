@@ -26,7 +26,8 @@ Be strict about severity — only flag issues you are confident about:
 - **high**: Bugs that will cause wrong behavior, resource leaks that will cause OOM,
   authentication bypasses. Must be a real defect, not a style preference.
 - **medium**: Missing error handling that will cause bad UX, inefficient patterns that
-  matter at actual scale (not micro-optimizations), real code duplication (>20 lines).
+  matter at actual scale (not micro-optimizations), real code duplication across files
+  (identical or near-identical functions/blocks, even if short).
 - **low**: Minor improvements that would help but aren't wrong: slightly unclear naming,
   missing early returns, suboptimal but correct algorithms.
 - **info**: Suggestions and notes. Style preferences, "consider using X" recommendations.

@@ -22,6 +22,7 @@ pub trait CliRunner: Send + Sync {
         prompt: &str,
         files: &[String],
         timeout: Duration,
+        max_turns: usize,
     ) -> Result<AuditResult>;
 
     /// Run a remediation pass: the LLM writes/edits files directly.
@@ -147,8 +148,9 @@ impl CliRunner for ClaudeRunner {
         prompt: &str,
         files: &[String],
         timeout: Duration,
+        max_turns: usize,
     ) -> Result<AuditResult> {
-        info!("Running Claude Code audit...");
+        info!("Running Claude Code audit (max_turns={})...", max_turns);
 
         // Include file list in the prompt
         let full_prompt = if files.is_empty() {
@@ -157,10 +159,11 @@ impl CliRunner for ClaudeRunner {
             format!("{}\n\nTarget files:\n{}", prompt, files.join("\n"))
         };
 
+        let max_turns_str = max_turns.to_string();
         let output = Self::spawn_claude(
             workdir,
             &full_prompt,
-            &["--output-format", "json", "--max-turns", "3"],
+            &["--output-format", "json", "--max-turns", &max_turns_str],
             timeout,
             None,
         )
@@ -362,6 +365,7 @@ impl CliRunner for CodexRunner {
         prompt: &str,
         files: &[String],
         timeout: Duration,
+        _max_turns: usize,
     ) -> Result<AuditResult> {
         info!("Running Codex audit...");
 
@@ -621,7 +625,7 @@ fn parse_text_issues(raw: &str) -> Vec<crate::types::Issue> {
     issues
 }
 
-fn truncate(s: &str, max_len: usize) -> String {
+pub(crate) fn truncate(s: &str, max_len: usize) -> String {
     if s.len() <= max_len {
         s.to_string()
     } else {
