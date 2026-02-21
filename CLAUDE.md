@@ -21,6 +21,13 @@ cargo run --bin code-optimizer
 # Run with specific log level
 RUST_LOG=debug cargo run --bin code-optimizer
 
+# Run the code optimizer on itself (self-optimize)
+# Uses code-config.yaml which targets crates/code-optimizer/src/**/*.rs
+RUST_LOG=debug cargo run --bin code-optimizer
+
+# Run the code optimizer on an external repo
+CODE_WORKDIR=/path/to/repo CODE_TARGET="src/**/*.rs" cargo run --bin code-optimizer
+
 # Run tests
 cargo test
 

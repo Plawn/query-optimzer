@@ -613,17 +613,6 @@ fn check_convergence(ctx: &RoundContext<'_, CodeDomain>) -> Option<String> {
     None
 }
 
-<<<<<<< Updated upstream
-fn truncate_string(s: &str, max_len: usize) -> String {
-    if s.len() <= max_len {
-        s.to_string()
-    } else {
-        format!("{}...", &s[..max_len])
-    }
-}
-=======
->>>>>>> Stashed changes
-
 /// Build a detailed log of ALL past attempts for the LLM prompt.
 ///
 /// This is the key anti-loop mechanism: the LLM sees exactly what was tried,
