@@ -41,45 +41,29 @@ async fn main() -> Result<()> {
         }
     });
 
-    // Run optimization, capture report content before cleanup
-    let (result, report_content) =
-        run_optimization(&engine, &config, progress, cancel_token).await;
+    // Run optimization (report is committed on the work branch)
+    let result = run_optimization(&engine, &config, progress, cancel_token).await;
 
-    // Always restore original branch on exit (this runs git clean, so do it
-    // BEFORE writing the report file to avoid it being deleted)
+    // Always restore original branch on exit
     info!("Cleaning up...");
     domain.cleanup().await;
-
-    // Write report after cleanup so git clean doesn't delete it
-    if let Some(report) = report_content {
-        std::fs::write("code_optimization_report.md", &report)?;
-        info!("Report written to code_optimization_report.md");
-    }
 
     result
 }
 
-/// Run the optimization loop. Returns (final result, optional report content).
-/// The report is returned as a String so the caller can write it AFTER cleanup.
+/// Run the optimization loop. Commits best result + report on the work branch.
 async fn run_optimization(
     engine: &OptimizationEngine<CodeDomain, InMemorySessionStore<CodeDomain>>,
     config: &code_optimizer::CodeConfig,
     progress: Arc<dyn ProgressCallback<CodeDomain>>,
     cancel_token: CancellationToken,
-) -> (Result<()>, Option<String>) {
-    let session_id = match engine.start(config.clone(), Some(progress.clone())).await {
-        Ok(id) => id,
-        Err(e) => return (Err(e), None),
-    };
+) -> Result<()> {
+    let session_id = engine.start(config.clone(), Some(progress.clone())).await?;
     info!("Session started: {}", session_id);
 
-    let result = match engine
+    let result = engine
         .run_to_completion(&session_id, Some(progress), Some(cancel_token))
-        .await
-    {
-        Ok(r) => r,
-        Err(e) => return (Err(e), None),
-    };
+        .await?;
 
     info!("Generating report...");
     let report_content = match engine.generate_report(&session_id).await {
@@ -106,7 +90,7 @@ async fn run_optimization(
         info!("Improvement: {:.1}%", result.improvement_pct);
         info!("Rounds: {}, Candidates: {}", result.total_rounds, result.total_candidates);
 
-        // Apply best result and commit to work branch
+        // Apply best result and commit to work branch (include report in commit)
         if !best_metrics.applied_diff.is_empty() && result.improvement_pct > 0.0 {
             let summary = format!(
                 "Improvement: {:.1}%, issues: {:.1} -> {:.1}, quality: {:.0} -> {:.0}",
@@ -116,7 +100,15 @@ async fn run_optimization(
                 baseline_metrics.quality_score,
                 best_metrics.quality_score,
             );
-            match engine.domain().apply_best_result(&best_metrics.applied_diff, &summary).await {
+            match engine
+                .domain()
+                .apply_best_result(
+                    &best_metrics.applied_diff,
+                    &summary,
+                    report_content.as_deref(),
+                )
+                .await
+            {
                 Ok((branch, commit)) => {
                     info!("Best result committed on branch '{}': {}", branch, commit);
                     info!("Create a PR with: gh pr create");
@@ -129,5 +121,5 @@ async fn run_optimization(
         }
     }
 
-    (Ok(()), report_content)
+    Ok(())
 }

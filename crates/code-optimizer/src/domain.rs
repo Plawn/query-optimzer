@@ -62,8 +62,15 @@ impl CodeDomain {
     }
 
     /// Apply the best optimization result and commit it on the work branch.
+    /// If `report` is provided, it is written as `code_optimization_report.md`
+    /// in the workdir and included in the commit.
     /// Returns (branch_name, commit_hash).
-    pub async fn apply_best_result(&self, diff: &str, summary: &str) -> Result<(String, String)> {
+    pub async fn apply_best_result(
+        &self,
+        diff: &str,
+        summary: &str,
+        report: Option<&str>,
+    ) -> Result<(String, String)> {
         let git = self.git.lock().await;
 
         if diff.is_empty() {
@@ -74,6 +81,13 @@ impl CodeDomain {
         // Revert to baseline before applying the best cumulative diff.
         git.revert_to_baseline().await?;
         git.apply_diff(diff).await?;
+
+        // Write the report into the workdir so it gets included in the commit
+        if let Some(report_content) = report {
+            let report_path = git.workdir().join("code_optimization_report.md");
+            tokio::fs::write(&report_path, report_content).await?;
+            info!("Report written to {}", report_path.display());
+        }
 
         let message = format!(
             "code-optimizer: apply best optimization result\n\n{}",
