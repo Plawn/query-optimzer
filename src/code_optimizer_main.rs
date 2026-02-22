@@ -1,4 +1,5 @@
 use anyhow::Result;
+use clap::Parser;
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
@@ -7,7 +8,53 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilte
 use code_optimizer::{
     CodeDomain, ConsoleProgress, InMemorySessionStore, OptimizationEngine, ProgressCallback,
     load_config,
+    types::CodePhase,
 };
+
+/// LLM-powered code optimizer
+#[derive(Parser)]
+#[command(name = "code-optimizer")]
+struct Cli {
+    /// Config file path
+    #[arg(short, long, default_value = "code-config.yaml")]
+    config: String,
+
+    /// Target file globs (comma-separated)
+    #[arg(short, long)]
+    target: Option<String>,
+
+    /// Working directory (git repo)
+    #[arg(short, long)]
+    workdir: Option<String>,
+
+    /// Git branch for work
+    #[arg(short, long)]
+    branch: Option<String>,
+
+    /// Phases to run (comma-separated, e.g. security_audit,performance)
+    #[arg(long)]
+    phases: Option<String>,
+
+    /// Maximum optimization rounds
+    #[arg(long)]
+    max_rounds: Option<usize>,
+
+    /// CLI subprocess timeout in seconds
+    #[arg(long)]
+    cli_timeout: Option<u64>,
+
+    /// Audit provider (claude or codex)
+    #[arg(long)]
+    audit_provider: Option<String>,
+
+    /// Remediation provider (claude or codex)
+    #[arg(long)]
+    remediation_provider: Option<String>,
+
+    /// What the app should do (for correctness_audit phase)
+    #[arg(long)]
+    application_goal: Option<String>,
+}
 
 fn init_logging() {
     tracing_subscriber::registry()
@@ -20,7 +67,50 @@ fn init_logging() {
 async fn main() -> Result<()> {
     init_logging();
 
-    let config = load_config()?;
+    let cli = Cli::parse();
+
+    let mut config = load_config(&cli.config)?;
+
+    // Apply CLI overrides
+    if let Some(target) = cli.target {
+        config.target = target.split(',').map(|s| s.trim().to_string()).collect();
+    }
+    if let Some(workdir) = cli.workdir {
+        config.workdir = workdir;
+    }
+    if let Some(branch) = cli.branch {
+        config.branch = branch;
+    }
+    if let Some(max_rounds) = cli.max_rounds {
+        config.max_rounds = max_rounds;
+    }
+    if let Some(timeout) = cli.cli_timeout {
+        config.cli_timeout_sec = timeout;
+    }
+    if let Some(provider) = cli.audit_provider {
+        config.audit_provider = provider;
+    }
+    if let Some(provider) = cli.remediation_provider {
+        config.remediation_provider = provider;
+    }
+    if let Some(goal) = cli.application_goal {
+        config.application_goal = goal;
+    }
+    if let Some(phases_str) = cli.phases {
+        let mut phases = Vec::new();
+        for name in phases_str.split(',') {
+            let name = name.trim();
+            if let Some(phase) = CodePhase::from_name(name) {
+                phases.push(phase);
+            } else {
+                warn!("Unknown phase '{}', skipping", name);
+            }
+        }
+        if !phases.is_empty() {
+            config.phases = phases;
+        }
+    }
+
     info!("Starting Code Optimizer");
     info!("Targets: {:?}", config.target);
     info!("Providers: audit={}, remediation={}", config.audit_provider, config.remediation_provider);

@@ -49,7 +49,7 @@ Respond ONLY with a JSON object (no markdown fences, no extra text):
   "issues": [
     {{
       "severity": "<critical|high|medium|low|info>",
-      "category": "<security|quality|performance|maintainability|correctness>",
+      "category": "<security|quality|performance|maintainability|correctness|algorithm|logic|specification>",
       "message": "<specific, actionable description>",
       "file": "<file path or null>",
       "line": <line number or null>,
@@ -68,6 +68,13 @@ Respond ONLY with a JSON object (no markdown fences, no extra text):
 - "This could be refactored" without a concrete problem it causes
 "#
     );
+
+    if !config.application_goal.is_empty() {
+        prompt.push_str("\n## Application Goal\n\n");
+        prompt.push_str("The application being audited is intended to:\n\n");
+        prompt.push_str(&config.application_goal);
+        prompt.push_str("\n\nUse this context to judge whether the code correctly implements the intended behavior.\n");
+    }
 
     if !config.audit_prompt.is_empty() {
         prompt.push_str("\n## Additional audit instructions\n");
@@ -124,6 +131,15 @@ minimal changes that solve specific problems without introducing new ones.
 - Prefer the simplest correct fix over an elegant refactor
 "#
     );
+
+    if !config.application_goal.is_empty()
+        && matches!(phase, CodePhase::CorrectnessAudit | CodePhase::Combined)
+    {
+        prompt.push_str("\n## Application Goal\n\n");
+        prompt.push_str("The application is intended to:\n\n");
+        prompt.push_str(&config.application_goal);
+        prompt.push_str("\n\nEnsure fixes maintain correctness with respect to this goal.\n");
+    }
 
     if !config.remediation_prompt.is_empty() {
         prompt.push_str("\n## Additional instructions\n");

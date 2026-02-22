@@ -34,7 +34,7 @@ impl CodeDomain {
         progress: Option<Arc<dyn ProgressCallback<CodeDomain>>>,
     ) -> Result<Self> {
         if config.phases.is_empty() {
-            bail!("'phases' must not be empty. Specify at least one phase (e.g. security_audit, code_quality, performance, bug_detection, combined).");
+            bail!("'phases' must not be empty. Specify at least one phase (e.g. security_audit, code_quality, performance, bug_detection, correctness_audit, combined).");
         }
 
         let git = GitManager::initialize(&config.workdir, &config.branch).await?;
@@ -496,7 +496,8 @@ fn phase_allowed_categories(phase: &CodePhase) -> &'static [&'static str] {
         CodePhase::SecurityAudit => &["security", "auth", "secret"],
         CodePhase::CodeQuality => &["quality", "maintainability"],
         CodePhase::Performance => &["performance"],
-        CodePhase::BugDetection => &["correctness", "bug"],
+        CodePhase::BugDetection => &["bug", "race_condition", "null_safety"],
+        CodePhase::CorrectnessAudit => &["correctness", "algorithm", "logic", "specification"],
         CodePhase::Combined => &[],
     }
 }
@@ -584,27 +585,46 @@ fn check_convergence(ctx: &RoundContext<'_, CodeDomain>) -> Option<String> {
         }
     }
 
-    // Check 2: score stagnation across recent attempts
+    // Check 2: best-score stagnation
+    //
+    // Compute the running-best (cumulative minimum) at each attempt.
+    // Stagnation = the running best hasn't improved by more than `tolerance`%
+    // (relative to the oldest best in the window) over the last `window` attempts.
+    //
+    // Example (NOT stagnation): scores [8.1, 9.1, 6.1]
+    //   running best = [8.1, 8.1, 6.1]
+    //   oldest=8.1, current=6.1, improvement=24.7% > 5% → continue
+    //
+    // Example (stagnation): scores [6.1, 7.0, 6.5, 6.0]
+    //   running best = [6.1, 6.1, 6.1, 6.0]
+    //   oldest=6.1, current=6.0, improvement=1.6% ≤ 5% → stop
     let window = config.stagnation_window;
     let tolerance = config.stagnation_tolerance;
     if ctx.previous_attempts.len() >= window {
-        let recent_scores: Vec<f64> = ctx
+        let mut running_best = f64::MAX;
+        let running_bests: Vec<f64> = ctx
             .previous_attempts
             .iter()
-            .rev()
-            .take(window)
             .filter_map(|a| a.metrics.as_ref().map(|m| m.issue_count))
+            .map(|score| {
+                running_best = running_best.min(score);
+                running_best
+            })
             .collect();
 
-        if recent_scores.len() == window {
-            let min = recent_scores.iter().cloned().fold(f64::MAX, f64::min);
-            let max = recent_scores.iter().cloned().fold(f64::MIN, f64::max);
-            let spread = max - min;
+        if running_bests.len() >= window {
+            let current_best = running_bests[running_bests.len() - 1];
+            let oldest_best = running_bests[running_bests.len() - window];
+            let improvement_pct = if oldest_best > 0.0 {
+                ((oldest_best - current_best) / oldest_best) * 100.0
+            } else {
+                0.0
+            };
 
-            if spread <= tolerance {
+            if improvement_pct <= tolerance {
                 return Some(format!(
-                    "score stagnated (last {} scores within {:.1} of each other: {:.1}..{:.1})",
-                    window, spread, min, max,
+                    "best score stagnated (last {} attempts: {:.1} → {:.1}, improvement {:.1}% ≤ {:.1}% threshold)",
+                    window, oldest_best, current_best, improvement_pct, tolerance,
                 ));
             }
         }

@@ -26,7 +26,7 @@ RUST_LOG=debug cargo run --bin code-optimizer
 RUST_LOG=debug cargo run --bin code-optimizer
 
 # Run the code optimizer on an external repo
-CODE_WORKDIR=/path/to/repo CODE_TARGET="src/**/*.rs" cargo run --bin code-optimizer
+cargo run --bin code-optimizer -- -w /path/to/repo -t "src/**/*.rs"
 
 # Run tests
 cargo test
@@ -49,10 +49,27 @@ cargo tree -p code-optimizer
 
 ### Code Optimizer
 - No API keys required — uses locally installed CLI tools (`claude` or `codex`)
-- `CODE_OPTIMIZER_CONFIG` - Optional: path to config file (default: `code-config.yaml`)
-- `CODE_TARGET` - Optional: comma-separated target globs
-- `CODE_WORKDIR` - Optional: path to the git repo to optimize
-- `AUDIT_PROVIDER` / `REMEDIATION_PROVIDER` - Optional: `claude` or `codex`
+- All configuration via `code-config.yaml` + CLI args (run `code-optimizer --help` for full list)
+
+#### CLI Arguments
+
+```
+code-optimizer [OPTIONS]
+
+Options:
+  -c, --config <PATH>                Config file path [default: code-config.yaml]
+  -t, --target <GLOB,...>            Target file globs (comma-separated)
+  -w, --workdir <PATH>              Working directory (git repo)
+  -b, --branch <NAME>               Git branch for work
+      --phases <PHASE,...>           Phases to run (comma-separated)
+      --max-rounds <N>              Maximum optimization rounds
+      --cli-timeout <SECS>          CLI subprocess timeout
+      --audit-provider <NAME>       Audit provider (claude|codex)
+      --remediation-provider <NAME> Remediation provider (claude|codex)
+      --application-goal <TEXT>     What the app should do (for correctness_audit)
+```
+
+CLI args override values from the config file.
 
 ## Configuration
 
@@ -78,6 +95,7 @@ cargo tree -p code-optimizer
 - `cli_timeout_sec` - Timeout for CLI calls in seconds (default: 120)
 - `workdir` - Path to the git repo (default: `.`)
 - `branch` - Git branch for work (default: `code-optimizer/work`)
+- `application_goal` - Description of what the app should do (used by `correctness_audit` phase)
 
 ## Architecture
 
@@ -193,7 +211,7 @@ use code_optimizer::{
     CodeConfig, CodeDomain, OptimizationEngine, InMemorySessionStore, ProgressCallback,
 };
 
-let config: CodeConfig = code_optimizer::load_config()?;
+let config: CodeConfig = code_optimizer::load_config("code-config.yaml")?;
 let domain = CodeDomain::new(&config).await?;
 let store = InMemorySessionStore::new();
 let engine = OptimizationEngine::new(domain, store);
@@ -216,7 +234,9 @@ let report = engine.generate_report(&session_id).await?;
 1. **SecurityAudit** - Injection flaws, auth issues, data exposure, hardcoded secrets
 2. **CodeQuality** - Dead code, duplication, missing error handling, complexity
 3. **Performance** - Allocations, N+1 patterns, blocking in async, resource leaks
-4. **Combined** - Most impactful remaining issues across all categories
+4. **BugDetection** - Off-by-one errors, race conditions, null dereferences, state corruption
+5. **CorrectnessAudit** - Algorithmic correctness, formula accuracy, spec compliance
+6. **Combined** - Most impactful remaining issues across all categories
 
 Both strategies automatically transition after 2 rounds without improvement.
 

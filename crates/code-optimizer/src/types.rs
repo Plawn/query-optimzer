@@ -10,6 +10,7 @@ pub enum CodePhase {
     CodeQuality,
     Performance,
     BugDetection,
+    CorrectnessAudit,
     Combined,
 }
 
@@ -36,6 +37,12 @@ impl CodePhase {
                  dereferences, incorrect boundary conditions, wrong operator usage, missing \
                  edge case handling, incorrect state transitions, and data corruption risks."
             }
+            CodePhase::CorrectnessAudit => {
+                "Focus on algorithmic correctness and specification compliance: verify that \
+                 algorithms implement the intended logic, formulas and calculations are accurate, \
+                 state machines match the expected transitions, domain invariants are maintained, \
+                 and the code faithfully implements the described application goal."
+            }
             CodePhase::Combined => {
                 "Apply a combined approach: address the most impactful remaining issues \
                  across all categories (security, quality, performance). Prioritize by \
@@ -50,6 +57,7 @@ impl CodePhase {
             "code_quality" => Some(Self::CodeQuality),
             "performance" => Some(Self::Performance),
             "bug_detection" => Some(Self::BugDetection),
+            "correctness_audit" => Some(Self::CorrectnessAudit),
             "combined" => Some(Self::Combined),
             _ => None,
         }
@@ -195,6 +203,10 @@ pub struct CodeConfig {
     /// Valid values: security_audit, code_quality, performance, bug_detection, combined
     pub phases: Vec<CodePhase>,
 
+    /// Description of what the application should do (used by CorrectnessAudit phase)
+    #[serde(default)]
+    pub application_goal: String,
+
     /// Custom audit prompt (appended to the built-in prompt)
     #[serde(default)]
     pub audit_prompt: String,
@@ -246,16 +258,15 @@ pub struct CodeConfig {
     #[serde(default = "default_quality_target")]
     pub quality_target: f64,
 
-    /// Number of recent scores to check for stagnation. Default: 3.
-    /// If the last N scores are all within `stagnation_tolerance` of each other,
-    /// the optimizer considers the score converged and stops.
+    /// Number of recent attempts to check for stagnation. Default: 3.
+    /// If the best score hasn't improved by more than `stagnation_tolerance`%
+    /// over the last N attempts, the optimizer stops.
     #[serde(default = "default_stagnation_window")]
     pub stagnation_window: usize,
 
-    /// Maximum spread (in weighted issue count) within the stagnation window
-    /// to consider the score "stable". Default: 5.0.
-    /// Accounts for LLM evaluation noise — two audits of the same code can
-    /// produce slightly different scores.
+    /// Minimum improvement percentage within the stagnation window to keep going.
+    /// Default: 5.0 (%). If the best score hasn't improved by more than this
+    /// percentage over the last `stagnation_window` attempts, the optimizer stops.
     #[serde(default = "default_stagnation_tolerance")]
     pub stagnation_tolerance: f64,
 

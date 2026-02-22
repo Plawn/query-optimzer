@@ -8,7 +8,7 @@ target:
 exclude: []
 
 # Analysis phases to run, in order (required, error if empty)
-# Valid: security_audit, code_quality, performance, bug_detection, combined
+# Valid: security_audit, code_quality, performance, bug_detection, correctness_audit, combined
 phases:
   # - security_audit
   - code_quality
@@ -46,6 +46,13 @@ branch: "code-optimizer/self-optimize-2"
 quality_target: 90.0
 stagnation_window: 3
 stagnation_tolerance: 5.0
+
+# Application goal — describes what the app should do (used by correctness_audit phase)
+# application_goal: |
+#   A trading system that:
+#   - Implements mean-reversion using Bollinger Bands (20-period SMA, 2 std devs)
+#   - Enters long below lower band, short above upper band
+#   - 2% stop-loss, Kelly criterion position sizing (0.5 fractional)
 
 # Custom prompts (appended to built-in)
 audit_prompt: |
