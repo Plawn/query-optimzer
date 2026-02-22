@@ -95,7 +95,9 @@ impl StaticAnalysisEvaluator {
         let mut issues = Vec::new();
 
         for (result, cmd) in results.iter().zip(commands.iter()) {
-            if let Some(ref pattern) = cmd.issue_regex {
+            if cmd.use_json {
+                issues.extend(self.parse_json_issues(result, cmd));
+            } else if let Some(ref pattern) = cmd.issue_regex {
                 if let Ok(re) = Regex::new(pattern) {
                     for cap in re.captures_iter(&result.raw_output) {
                         // Extract named groups if present, fall back to full match
@@ -118,6 +120,7 @@ impl StaticAnalysisEvaluator {
                             severity,
                             category: cmd.name.clone(),
                             message,
+                            rationale: None,
                             file,
                             line,
                             source: Some(cmd.name.clone()),
@@ -125,7 +128,7 @@ impl StaticAnalysisEvaluator {
                     }
                 }
             } else if result.exit_code != 0 {
-                // If no regex, treat non-zero exit as issues
+                // If no regex and no JSON, treat non-zero exit as issues
                 for line in result.raw_output.lines() {
                     let trimmed = line.trim();
                     if !trimmed.is_empty() {
@@ -133,8 +136,54 @@ impl StaticAnalysisEvaluator {
                             severity: IssueSeverity::Medium,
                             category: cmd.name.clone(),
                             message: trimmed.to_string(),
+                            rationale: None,
                             file: None,
                             line: None,
+                            source: Some(cmd.name.clone()),
+                        });
+                    }
+                }
+            }
+        }
+
+        issues
+    }
+
+    /// Parse JSON output from tools. Currently supports 'cargo clippy --message-format=json'.
+    fn parse_json_issues(&self, result: &ToolResult, cmd: &StaticAnalysisCommand) -> Vec<Issue> {
+        let mut issues = Vec::new();
+
+        for line in result.raw_output.lines() {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(line) {
+                // Handle Cargo/Clippy JSON
+                if val.get("reason").and_then(|r| r.as_str()) == Some("compiler-message") {
+                    if let Some(message) = val.get("message") {
+                        let level = message.get("level").and_then(|l| l.as_str()).unwrap_or("");
+                        let msg_text = message.get("message").and_then(|m| m.as_str()).unwrap_or("");
+
+                        // Skip purely informational levels if needed, or map them
+                        let severity = map_severity(level, &cmd.severity_map);
+
+                        let mut file = None;
+                        let mut line_num = None;
+
+                        if let Some(spans) = message.get("spans").and_then(|s| s.as_array()) {
+                            if let Some(primary) = spans.iter().find(|s| s.get("is_primary").and_then(|b| b.as_bool()) == Some(true)) {
+                                file = primary.get("file_name").and_then(|f| f.as_str()).map(|s| s.to_string());
+                                line_num = primary.get("line_start").and_then(|l| l.as_u64()).map(|l| l as usize);
+                            }
+                        }
+
+                        // Collect rendered output as rationale
+                        let rationale = message.get("rendered").and_then(|r| r.as_str()).map(|s| s.to_string());
+
+                        issues.push(Issue {
+                            severity,
+                            category: cmd.name.clone(),
+                            message: msg_text.to_string(),
+                            rationale,
+                            file,
+                            line: line_num,
                             source: Some(cmd.name.clone()),
                         });
                     }
@@ -282,8 +331,16 @@ impl Evaluator for CombinedEvaluator {
         let breakdown = IssueSeverityBreakdown::from_issues(&all_issues);
         let issue_count = breakdown.weighted_count();
 
-        // Take the average quality score
-        let quality_score = (static_result.quality_score + llm_result.quality_score) / 2.0;
+        // Calculate a combined quality score.
+        // If static analysis is significantly more pessimistic than the LLM, trust it more,
+        // as it usually finds "hard" bugs that the LLM might hallucinate away or miss.
+        let quality_score = if static_result.quality_score < llm_result.quality_score - 10.0 {
+            // Static analysis is much more pessimistic — prioritize it.
+            static_result.quality_score * 0.7 + llm_result.quality_score * 0.3
+        } else {
+            // Average them out.
+            (static_result.quality_score + llm_result.quality_score) / 2.0
+        };
 
         Ok(CodeMetrics {
             issue_count,
@@ -441,7 +498,7 @@ fn filter_issues_to_targets(
 fn dedup_issues(issues: Vec<Issue>) -> Vec<Issue> {
     let mut map: HashMap<(Option<String>, Option<usize>, String), Issue> = HashMap::new();
 
-    for mut issue in issues {
+    for issue in issues {
         let key = (
             issue.file.clone(),
             issue.line,

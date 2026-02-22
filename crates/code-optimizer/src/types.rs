@@ -18,35 +18,40 @@ impl CodePhase {
     pub fn get_phase_guidance(&self) -> &'static str {
         match self {
             CodePhase::SecurityAudit => {
-                "Focus on security vulnerabilities: injection flaws, authentication issues, \
-                 sensitive data exposure, insecure dependencies, missing input validation, \
-                 hardcoded secrets, and OWASP Top 10 issues."
+                "You are an expert security researcher. Focus EXCLUSIVELY on identifying and fixing security vulnerabilities. \
+                 Prioritize: injection flaws (SQL, command, etc.), broken authentication, sensitive data exposure (secrets in logs, \
+                 unencrypted storage), insecure direct object references, and CSRF/XSS if applicable. \
+                 Your goal is to make the code resilient against malicious actors."
             }
             CodePhase::CodeQuality => {
-                "Focus on code quality: dead code, code duplication, complex functions that \
-                 should be split, missing error handling, unused imports, incorrect error \
-                 propagation, and maintainability issues."
+                "You are a senior staff engineer focusing on maintainability and long-term health. \
+                 Focus on: reducing cognitive complexity, removing dead code, improving error handling (avoid unwrap/expect), \
+                 ensuring consistent naming, and deduplicating logic. \
+                 Your goal is to make the code highly readable and easy to modify for other developers."
             }
             CodePhase::Performance => {
-                "Focus on performance: unnecessary allocations, inefficient algorithms, \
-                 N+1 patterns, missing caching opportunities, excessive copying, blocking \
-                 calls in async contexts, and resource leaks."
+                "You are a performance engineer specializing in low-latency systems. \
+                 Focus on: reducing unnecessary allocations (especially in hot loops), optimizing algorithmic complexity, \
+                 minimizing lock contention, improving cache locality, and using more efficient data structures. \
+                 Your goal is to make the code as fast and resource-efficient as possible without sacrificing correctness."
             }
             CodePhase::BugDetection => {
-                "Focus on bugs and logic errors: off-by-one errors, race conditions, null/None \
-                 dereferences, incorrect boundary conditions, wrong operator usage, missing \
-                 edge case handling, incorrect state transitions, and data corruption risks."
+                "You are a QA automation expert and debugger. \
+                 Focus on: edge cases, boundary conditions, race conditions, potential panics (null derefs, index out of bounds), \
+                 and logic errors where the implementation doesn't match the intent. \
+                 Your goal is to eliminate all functional defects and ensure the code is robust under all conditions."
             }
             CodePhase::CorrectnessAudit => {
-                "Focus on algorithmic correctness and specification compliance: verify that \
-                 algorithms implement the intended logic, formulas and calculations are accurate, \
-                 state machines match the expected transitions, domain invariants are maintained, \
-                 and the code faithfully implements the described application goal."
+                "You are a formal verification engineer. \
+                 Focus on: verifying that the implementation strictly adheres to the stated application goal and domain logic. \
+                 Check invariants, state transitions, and business rules. \
+                 Your goal is to ensure the code is 100% correct with respect to its intended purpose."
             }
             CodePhase::Combined => {
-                "Apply a combined approach: address the most impactful remaining issues \
-                 across all categories (security, quality, performance). Prioritize by \
-                 severity and fix interconnected issues together."
+                "You are the lead architect overseeing the entire project. \
+                 Apply a holistic approach to address the most critical issues across all categories. \
+                 Prioritize fixes that have the highest impact on overall system stability, security, and performance. \
+                 Your goal is to bring the codebase to a production-ready state."
             }
         }
     }
@@ -144,6 +149,11 @@ pub struct StaticAnalysisCommand {
     /// `file`, `line`, `severity`, `message`. See struct-level docs for examples.
     #[serde(default)]
     pub issue_regex: Option<String>,
+    /// Whether to expect JSON output from the tool.
+    /// If true, 'issue_regex' is ignored and the output is parsed as JSON.
+    /// Currently supports cargo clippy --message-format=json.
+    #[serde(default)]
+    pub use_json: bool,
     /// Map captured severity strings to issue severity levels.
     /// Keys are matched case-insensitively. Values: critical, high, medium, low, info.
     #[serde(default)]
@@ -340,6 +350,9 @@ pub struct Issue {
     pub severity: IssueSeverity,
     pub category: String,
     pub message: String,
+    /// Detailed reason why this is an issue and how it might be fixed.
+    #[serde(default)]
+    pub rationale: Option<String>,
     #[serde(default)]
     pub file: Option<String>,
     #[serde(default)]

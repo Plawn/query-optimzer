@@ -523,10 +523,17 @@ fn issue_matches_phase(issue: &Issue, allowed: &[&str]) -> bool {
     allowed.iter().any(|k| cat.contains(k))
 }
 
-/// Prefer a focused set of files for remediation to reduce LLM drift.
+/// Prefer a focused set of files for remediation to reduce LLM drift,
+/// but keep all targets if the total set is small enough to provide full context.
 fn derive_focus_files(issues: &[Issue], target_files: &[String]) -> Vec<String> {
     if target_files.is_empty() {
         return Vec::new();
+    }
+
+    // Threshold for "small project": if it's small, just give full context.
+    const SMALL_PROJECT_THRESHOLD: usize = 20;
+    if target_files.len() <= SMALL_PROJECT_THRESHOLD {
+        return target_files.to_vec();
     }
 
     let target_set: HashSet<&str> = target_files.iter().map(|s| s.as_str()).collect();

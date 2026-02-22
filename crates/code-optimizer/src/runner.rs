@@ -613,6 +613,7 @@ fn parse_text_issues(raw: &str) -> Vec<crate::types::Issue> {
                     severity: severity.clone(),
                     category: keyword.to_string(),
                     message: line.trim().to_string(),
+                    rationale: None,
                     file: None,
                     line: None,
                     source: Some("text-parse".to_string()),

@@ -51,6 +51,7 @@ Respond ONLY with a JSON object (no markdown fences, no extra text):
       "severity": "<critical|high|medium|low|info>",
       "category": "<security|quality|performance|maintainability|correctness|algorithm|logic|specification>",
       "message": "<specific, actionable description>",
+      "rationale": "<briefly explain WHY this is an issue and how it impacts the code>",
       "file": "<file path or null>",
       "line": <line number or null>,
       "source": "llm-audit"
@@ -217,6 +218,9 @@ fn build_issues_section(issues: &[Issue]) -> String {
                 "  {}. [{}] {}{}\n",
                 idx, issue.category, issue.message, location,
             ));
+            if let Some(ref rationale) = issue.rationale {
+                text.push_str(&format!("     Rationale: {}\n", rationale));
+            }
             idx += 1;
         }
         if group.len() > 15 {
