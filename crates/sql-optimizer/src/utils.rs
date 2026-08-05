@@ -1,9 +1,12 @@
+use optimization_framework::types::FailureReason;
 use sqlparser::{
     ast::{SetExpr, Statement, TableFactor},
     dialect::PostgreSqlDialect,
     parser::Parser,
 };
 use std::collections::HashSet;
+
+use crate::types::OptimizationType;
 
 // Re-export from llm-utils for backwards compatibility
 pub use llm_utils::extract_json;
@@ -66,4 +69,30 @@ pub fn extract_tables_from_sql(sql: &str) -> HashSet<String> {
         }
     }
     tables
+}
+
+pub fn categorize_db_error(err: &str) -> FailureReason {
+    if err.contains("syntax") {
+        FailureReason::Syntax(err.to_string())
+    } else if err.contains("timeout") || err.contains("canceling statement") {
+        FailureReason::Timeout
+    } else {
+        FailureReason::Runtime(err.to_string())
+    }
+}
+
+pub fn parse_optimization_type(s: Option<&str>) -> Option<OptimizationType> {
+    match s?.to_lowercase().as_str() {
+        "addindex" | "add_index" => Some(OptimizationType::AddIndex),
+        "addcoveringindex" | "add_covering_index" => Some(OptimizationType::AddCoveringIndex),
+        "addcompositeindex" | "add_composite_index" => Some(OptimizationType::AddCompositeIndex),
+        "addpartialindex" | "add_partial_index" => Some(OptimizationType::AddPartialIndex),
+        "rewritesubquery" | "rewrite_subquery" => Some(OptimizationType::RewriteSubquery),
+        "rewritejoin" | "rewrite_join" => Some(OptimizationType::RewriteJoin),
+        "changejoinorder" | "change_join_order" => Some(OptimizationType::ChangeJoinOrder),
+        "addlimit" | "add_limit" => Some(OptimizationType::AddLimit),
+        "useexists" | "use_exists" => Some(OptimizationType::UseExists),
+        "addmaterialization" | "add_materialization" => Some(OptimizationType::AddMaterialization),
+        other => Some(OptimizationType::Other(other.to_string())),
+    }
 }

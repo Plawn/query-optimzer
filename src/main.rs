@@ -1,14 +1,16 @@
 use anyhow::{Context, Result};
 use async_openai::config::AzureConfig;
 use async_openai::Client;
-use sqlx::postgres::PgPoolOptions;
 use std::env;
 use std::sync::Arc;
 use tracing::info;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
 use optimization_framework::{InMemorySessionStore, OptimizationEngine, ProgressCallback};
-use sql_optimizer::{load_config, print_summary, ConsoleProgress, SqlDomain};
+use sql_optimizer::{
+    load_config, print_summary, BackendConfig, ClickHouseBackend, ConsoleProgress,
+    PostgresBackend, SqlDomain,
+};
 
 fn init_logging() {
     tracing_subscriber::registry()
@@ -29,27 +31,22 @@ fn create_llm_client() -> Result<Client<AzureConfig>> {
     Ok(Client::with_config(azure_config))
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    dotenv::dotenv().ok();
-    init_logging();
-
-    let config = load_config();
-    info!("Starting SQL Optimizer");
-    info!("Query: {:.80}...", config.query);
-
-    let llm_client = create_llm_client()?;
-
-    let pool = PgPoolOptions::new()
+async fn run_postgres(
+    config: sql_optimizer::SqlConfig,
+    llm_client: Client<AzureConfig>,
+    database_url: &str,
+) -> Result<()> {
+    let pool = sqlx::postgres::PgPoolOptions::new()
         .max_connections(5)
-        .connect(&config.database_url)
+        .connect(database_url)
         .await?;
 
-    let domain = SqlDomain::new(pool, llm_client);
+    let domain = SqlDomain::<PostgresBackend>::new(pool, llm_client);
     let store = InMemorySessionStore::new();
     let engine = OptimizationEngine::new(domain, store);
 
-    let progress: Arc<dyn ProgressCallback<SqlDomain>> = Arc::new(ConsoleProgress);
+    let progress: Arc<dyn ProgressCallback<SqlDomain<PostgresBackend>>> =
+        Arc::new(ConsoleProgress);
     let session_id = engine.start(config, Some(progress.clone())).await?;
 
     info!("Session started: {}", session_id);
@@ -68,4 +65,62 @@ async fn main() -> Result<()> {
     );
 
     Ok(())
+}
+
+async fn run_clickhouse(
+    config: sql_optimizer::SqlConfig,
+    llm_client: Client<AzureConfig>,
+    database_url: &str,
+) -> Result<()> {
+    let client = clickhouse::Client::default().with_url(database_url);
+
+    let domain = SqlDomain::<ClickHouseBackend>::new(client, llm_client);
+    let store = InMemorySessionStore::new();
+    let engine = OptimizationEngine::new(domain, store);
+
+    let progress: Arc<dyn ProgressCallback<SqlDomain<ClickHouseBackend>>> =
+        Arc::new(ConsoleProgress);
+    let session_id = engine.start(config, Some(progress.clone())).await?;
+
+    info!("Session started: {}", session_id);
+
+    let result = engine
+        .run_to_completion(&session_id, Some(progress), None)
+        .await?;
+
+    info!("Generating report...");
+    let report_content = engine.generate_report(&session_id).await?;
+    std::fs::write("optimization_report.md", &report_content)?;
+
+    print_summary(
+        result.baseline.metrics.as_ref().unwrap().average_time_ms,
+        &result.best,
+    );
+
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    dotenv::dotenv().ok();
+    init_logging();
+
+    let config = load_config(None);
+    info!("Starting SQL Optimizer");
+    info!("Query: {:.80}...", config.query);
+
+    let llm_client = create_llm_client()?;
+
+    match &config.backend {
+        BackendConfig::Postgres(pg) => {
+            info!("Backend: PostgreSQL");
+            let db_url = pg.database_url.clone();
+            run_postgres(config, llm_client, &db_url).await
+        }
+        BackendConfig::ClickHouse(ch) => {
+            info!("Backend: ClickHouse");
+            let db_url = ch.database_url.clone();
+            run_clickhouse(config, llm_client, &db_url).await
+        }
+    }
 }

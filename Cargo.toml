@@ -5,7 +5,7 @@ members = ["crates/optimization-framework", "crates/llm-utils", "crates/sql-opti
 name = "sql-optimizer-cli"
 version = "0.1.0"
 edition = "2024"
-description = "CLI tool for LLM-powered SQL query optimization on PostgreSQL"
+description = "CLI tool for LLM-powered SQL query optimization on PostgreSQL and ClickHouse"
 readme = "README.md"
 
 [[bin]]
@@ -18,7 +18,7 @@ path = "src/code_optimizer_main.rs"
 
 [dependencies]
 optimization-framework = { path = "crates/optimization-framework" }
-sql-optimizer = { path = "crates/sql-optimizer" }
+sql-optimizer = { path = "crates/sql-optimizer", features = ["postgres", "clickhouse"] }
 code-optimizer = { path = "crates/code-optimizer" }
 tokio = { version = "1", features = ["full"] }
 tokio-util = "0.7"
@@ -27,6 +27,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 async-openai = "0.23"
 sqlx = { version = "0.8", features = ["runtime-tokio-native-tls", "postgres", "json"] }
+clickhouse = { version = "0.13", features = ["inserter"] }
 serde_yaml = "0.9"
 dotenv = "0.15"
 clap = { version = "4", features = ["derive"] }

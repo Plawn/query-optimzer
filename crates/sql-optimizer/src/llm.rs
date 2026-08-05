@@ -1,30 +1,28 @@
 use anyhow::Result;
+use async_openai::{config::AzureConfig, Client};
 use optimization_framework::types::FailureReason;
 use optimization_framework::EvalResult;
 
-use crate::explain_parser::{diagnose_problems, generate_bottleneck_summary};
-use crate::types::{
-    EnrichedSchema, LlmCandidate, LlmProposal, ParsedPlan, SqlContext, SqlMetrics,
-};
+use crate::backend::DatabaseBackend;
+use crate::types::{LlmCandidate, LlmProposal, SqlMetrics};
 use optimization_framework::OptimizationHistory;
-use std::sync::Arc;
 
 async fn send_llm_request(
-    ctx: &SqlContext,
+    llm_client: &Client<AzureConfig>,
     system_prompt: String,
     user_content: String,
 ) -> Result<Vec<LlmCandidate>> {
     let proposal: LlmProposal =
-        llm_utils::send_chat_completion_json(&ctx.llm_client, system_prompt, user_content).await?;
+        llm_utils::send_chat_completion_json(llm_client, system_prompt, user_content).await?;
     Ok(proposal.candidates)
 }
 
-fn build_plan_analysis(
-    parsed_plan: Option<&ParsedPlan>,
-    current_best: &EvalResult<SqlMetrics>,
+fn build_plan_analysis<B: DatabaseBackend>(
+    parsed_plan: Option<&B::PlanRepr>,
+    current_best: &EvalResult<SqlMetrics<B::PlanRepr>>,
 ) -> String {
     if let Some(plan) = parsed_plan {
-        generate_bottleneck_summary(plan)
+        B::bottleneck_summary(plan)
     } else if let Some(metrics) = &current_best.metrics {
         format!(
             "RAW PLAN:\n{}",
@@ -41,7 +39,7 @@ const JSON_OUTPUT_RULES: &str = r#"RULES:
 3. "sql" must be SEMANTICALLY EQUIVALENT (same results)
 4. "indexes": NO CONCURRENTLY keyword"#;
 
-fn build_failure_log(previous_attempts: &[EvalResult<SqlMetrics>]) -> String {
+fn build_failure_log<P>(previous_attempts: &[EvalResult<SqlMetrics<P>>]) -> String {
     let mut failure_log = String::new();
     for att in previous_attempts.iter().rev().take(4) {
         match &att.failure_reason {
@@ -88,8 +86,8 @@ fn build_skip_guidance(history: &OptimizationHistory) -> String {
     }
 }
 
-fn generate_diagnosis_context(plan: &ParsedPlan) -> String {
-    let problems = diagnose_problems(plan);
+fn generate_diagnosis_context<B: DatabaseBackend>(plan: &B::PlanRepr) -> String {
+    let problems = B::diagnose_problems(plan);
     if problems.is_empty() {
         return String::new();
     }
@@ -108,73 +106,27 @@ fn generate_diagnosis_context(plan: &ParsedPlan) -> String {
     output
 }
 
-const FEW_SHOT_EXAMPLES: &str = r#"
-EXAMPLE OPTIMIZATIONS:
-
-1. MISSING INDEX - Sequential scan with filter
-   Problem: Seq Scan on orders filtering on customer_id reading 1M rows
-   Solution: CREATE INDEX idx_orders_customer_id ON orders(customer_id)
-   Result: Index Scan, 100x faster
-
-2. COMPOSITE INDEX - Multiple conditions
-   Problem: Seq Scan on orders with WHERE status='pending' AND created_at > '2024-01-01'
-   Solution: CREATE INDEX idx_orders_status_created ON orders(status, created_at)
-   Result: Index Scan with both conditions, 50x faster
-
-3. COVERING INDEX - Avoid heap fetches
-   Problem: Index Scan on users but still fetching name from heap
-   Query: SELECT id, name FROM users WHERE email = 'x@y.com'
-   Solution: CREATE INDEX idx_users_email_covering ON users(email) INCLUDE (id, name)
-   Result: Index Only Scan, 3x faster
-
-4. PARTIAL INDEX - Selective conditions
-   Problem: Index on status but 95% of rows are 'completed'
-   Solution: CREATE INDEX idx_orders_pending ON orders(created_at) WHERE status = 'pending'
-   Result: Much smaller index, faster scans on pending orders
-
-5. SUBQUERY TO JOIN - Correlated subquery
-   Problem: SELECT * FROM a WHERE id IN (SELECT a_id FROM b WHERE x=1)
-   Solution: SELECT DISTINCT a.* FROM a JOIN b ON a.id = b.a_id WHERE b.x=1
-   Result: Hash Join instead of nested loop, 10x faster
-
-6. EXISTS vs IN - Large subquery results
-   Problem: WHERE id IN (SELECT id FROM large_table WHERE ...)
-   Solution: WHERE EXISTS (SELECT 1 FROM large_table WHERE large_table.id = main.id AND ...)
-   Result: Early termination, faster for existence checks
-
-7. JOIN INDEX - Sequential scan on join column
-   Problem: Hash Join with Seq Scan on link_table (1M rows)
-            Hash Cond: (link.foreign_id = main.id)
-   Solution: CREATE INDEX idx_link_foreign_id ON link_table(foreign_id)
-   Result: Index Scan or Nested Loop with Index, 10x faster
-
-8. LARGE TABLE JOIN - Index on foreign key
-   Problem: Seq Scan on tag_feedback_link with Hash Cond: (tfl.feedback_id = f.id)
-   Solution: CREATE INDEX idx_tag_feedback_link_feedback_id ON tag_feedback_link(feedback_id)
-   Result: Enables index-based join strategy, dramatic improvement
-"#;
-
-pub async fn generate_candidates(
-    ctx: &Arc<SqlContext>,
-    schema: &EnrichedSchema,
-    current_best: &EvalResult<SqlMetrics>,
-    previous_attempts: &[EvalResult<SqlMetrics>],
-    parsed_plan: Option<&ParsedPlan>,
+pub async fn generate_candidates<B: DatabaseBackend>(
+    llm_client: &Client<AzureConfig>,
+    schema: &B::SchemaInfo,
+    current_best: &EvalResult<SqlMetrics<B::PlanRepr>>,
+    previous_attempts: &[EvalResult<SqlMetrics<B::PlanRepr>>],
+    parsed_plan: Option<&B::PlanRepr>,
     history: &OptimizationHistory,
     phase_guidance: &str,
 ) -> Result<Vec<LlmCandidate>> {
-    let schema_context = schema.to_llm_context();
+    let schema_context = B::schema_to_llm_context(schema);
     let history_context = history.to_context_string();
 
     let failure_log = build_failure_log(previous_attempts);
-    let plan_analysis = build_plan_analysis(parsed_plan, current_best);
+    let plan_analysis = build_plan_analysis::<B>(parsed_plan, current_best);
     let diagnosis = parsed_plan
-        .map(generate_diagnosis_context)
+        .map(generate_diagnosis_context::<B>)
         .unwrap_or_default();
     let skip_guidance = build_skip_guidance(history);
 
     let system_prompt = format!(
-        r#"You are a PostgreSQL Performance Expert specialized in query optimization.
+        r#"You are a {expert_role}.
 
 {schema_context}
 
@@ -189,15 +141,17 @@ CURRENT PHASE: {phase}
    - The specific bottleneck you identified (node type, table, time)
    - WHY your solution addresses it
    - Expected improvement rationale
-6. "optimization_type": One of: AddIndex, AddCoveringIndex, AddCompositeIndex, AddPartialIndex, RewriteSubquery, RewriteJoin, ChangeJoinOrder, AddLimit, UseExists, Other
+6. "optimization_type": One of: {opt_types}
 
 CRITICAL: Do NOT repeat failed approaches. Study the failures below.
 "#,
+        expert_role = B::expert_role(),
         schema_context = schema_context,
-        few_shot = FEW_SHOT_EXAMPLES,
+        few_shot = B::few_shot_examples(),
         history_context = history_context,
         phase = phase_guidance,
         json_rules = JSON_OUTPUT_RULES,
+        opt_types = B::optimization_type_list(),
     );
 
     let user_content = format!(
@@ -240,20 +194,20 @@ If indexes haven't helped, try query rewrites. If rewrites haven't helped, try c
         },
     );
 
-    send_llm_request(&ctx, system_prompt, user_content).await
+    send_llm_request(llm_client, system_prompt, user_content).await
 }
 
-pub async fn generate_incremental_candidates(
-    ctx: &Arc<SqlContext>,
-    schema: &EnrichedSchema,
-    current_best: &EvalResult<SqlMetrics>,
-    parsed_plan: Option<&ParsedPlan>,
+pub async fn generate_incremental_candidates<B: DatabaseBackend>(
+    llm_client: &Client<AzureConfig>,
+    schema: &B::SchemaInfo,
+    current_best: &EvalResult<SqlMetrics<B::PlanRepr>>,
+    parsed_plan: Option<&B::PlanRepr>,
 ) -> Result<Vec<LlmCandidate>> {
-    let schema_context = schema.to_llm_context();
-    let plan_analysis = build_plan_analysis(parsed_plan, current_best);
+    let schema_context = B::schema_to_llm_context(schema);
+    let plan_analysis = build_plan_analysis::<B>(parsed_plan, current_best);
 
     let system_prompt = format!(
-        r#"You are a PostgreSQL Performance Expert.
+        r#"You are a {expert_role}.
 
 {schema_context}
 
@@ -267,6 +221,7 @@ TASK: Generate SINGLE, ISOLATED optimizations to test individually.
 
 Generate 3 candidates, each testing ONE specific optimization.
 "#,
+        expert_role = B::expert_role(),
         schema_context = schema_context,
         json_rules = JSON_OUTPUT_RULES,
     );
@@ -292,20 +247,20 @@ Generate 3 isolated optimizations:
         plan_analysis = plan_analysis,
     );
 
-    send_llm_request(&ctx, system_prompt, user_content).await
+    send_llm_request(llm_client, system_prompt, user_content).await
 }
 
-pub async fn generate_combined_candidates(
-    ctx: &Arc<SqlContext>,
-    schema: &EnrichedSchema,
+pub async fn generate_combined_candidates<B: DatabaseBackend>(
+    llm_client: &Client<AzureConfig>,
+    schema: &B::SchemaInfo,
     original_sql: &str,
-    successful_attempts: &[&EvalResult<SqlMetrics>],
+    successful_attempts: &[&EvalResult<SqlMetrics<B::PlanRepr>>],
 ) -> Result<Vec<LlmCandidate>> {
     if successful_attempts.is_empty() {
         return Ok(vec![]);
     }
 
-    let schema_context = schema.to_llm_context();
+    let schema_context = B::schema_to_llm_context(schema);
 
     let successful_summary: String = successful_attempts
         .iter()
@@ -320,7 +275,7 @@ pub async fn generate_combined_candidates(
         .collect();
 
     let system_prompt = format!(
-        r#"You are a PostgreSQL Performance Expert.
+        r#"You are a {expert_role}.
 
 {schema_context}
 
@@ -330,6 +285,7 @@ TASK: Combine the most successful optimizations into unified solutions.
 5. Combine indexes and SQL changes that worked well together
 6. Each combined solution should include ALL beneficial changes
 "#,
+        expert_role = B::expert_role(),
         schema_context = schema_context,
         json_rules = JSON_OUTPUT_RULES,
     );
@@ -349,5 +305,5 @@ Combine compatible optimizations into 1-2 unified solutions that apply multiple 
         successful = successful_summary,
     );
 
-    send_llm_request(&ctx, system_prompt, user_content).await
+    send_llm_request(llm_client, system_prompt, user_content).await
 }

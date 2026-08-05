@@ -1,17 +1,18 @@
-use optimization_framework::{EvalResult, EngineResult, ProgressCallback};
+use optimization_framework::{EngineResult, EvalResult, ProgressCallback};
 
+use crate::backend::DatabaseBackend;
 use crate::domain::SqlDomain;
 use crate::types::{SqlMetrics, SqlPhase};
 
 /// Console progress reporter that logs updates via `tracing::info!`.
 pub struct ConsoleProgress;
 
-impl ProgressCallback<SqlDomain> for ConsoleProgress {
+impl<B: DatabaseBackend> ProgressCallback<SqlDomain<B>> for ConsoleProgress {
     fn on_round_start(&self, round: usize, total: usize) {
         tracing::info!("Starting round {}/{}", round, total);
     }
 
-    fn on_candidate_evaluated(&self, result: &EvalResult<SqlMetrics>) {
+    fn on_candidate_evaluated(&self, result: &EvalResult<SqlMetrics<B::PlanRepr>>) {
         if result.is_valid {
             if let Some(improvement) = result.improvement_pct {
                 tracing::info!(
@@ -30,7 +31,7 @@ impl ProgressCallback<SqlDomain> for ConsoleProgress {
         }
     }
 
-    fn on_round_complete(&self, round: usize, best: &EvalResult<SqlMetrics>) {
+    fn on_round_complete(&self, round: usize, best: &EvalResult<SqlMetrics<B::PlanRepr>>) {
         tracing::info!(
             "Round {} complete. Best: {} ({:.2}ms)",
             round,
@@ -43,7 +44,7 @@ impl ProgressCallback<SqlDomain> for ConsoleProgress {
         tracing::info!("Phase transition: {:?}", new_phase);
     }
 
-    fn on_complete(&self, result: &EngineResult<SqlDomain>) {
+    fn on_complete(&self, result: &EngineResult<SqlDomain<B>>) {
         tracing::info!(
             "Optimization complete! {:.1}% improvement ({} candidates tested)",
             result.improvement_pct,

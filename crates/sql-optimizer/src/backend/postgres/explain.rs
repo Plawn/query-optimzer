@@ -1,9 +1,8 @@
 use once_cell::sync::Lazy;
 use regex::Regex;
 
-use crate::types::{
-    OptimizationCategory, ParsedPlan, PlanNode, PlanNodeType, ProblemDiagnosis,
-};
+use super::types::{ParsedPlan, PlanNode, PlanNodeType};
+use crate::types::{OptimizationCategory, ProblemDiagnosis};
 
 static NODE_PATTERN: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"^(\s*)->\s*(.+?)\s+\(cost=([0-9.]+)\.\.([0-9.]+)\s+rows=(\d+)").unwrap()
@@ -86,7 +85,7 @@ pub fn parse_explain_text(explain_output: &str) -> ParsedPlan {
             let table_name = TABLE_PATTERN.captures(node_text).map(|c| c[1].to_string());
             let index_name = INDEX_PATTERN.captures(node_text).map(|c| c[1].to_string());
 
-            current_node = Some(PlanNode {
+            let mut new_node = PlanNode {
                 node_type,
                 table_name,
                 index_name,
@@ -101,7 +100,16 @@ pub fn parse_explain_text(explain_output: &str) -> ParsedPlan {
                 shared_hit_blocks: 0,
                 shared_read_blocks: 0,
                 depth,
-            });
+            };
+
+            // Actual time info may be on the same line as the node definition
+            if let Some(acaps) = ACTUAL_PATTERN.captures(line) {
+                new_node.actual_time_ms = acaps[2].parse().unwrap_or(0.0);
+                new_node.actual_rows = acaps[3].parse().unwrap_or(0);
+                new_node.loops = acaps[4].parse().unwrap_or(1);
+            }
+
+            current_node = Some(new_node);
             continue;
         }
 

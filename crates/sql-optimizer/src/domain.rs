@@ -2,59 +2,48 @@ use anyhow::Result;
 use async_openai::{config::AzureConfig, Client};
 use async_trait::async_trait;
 use optimization_framework::{Domain, EvalResult, RoundContext};
-use sqlx::PgPool;
-use std::sync::Arc;
 use tracing::info;
 
-use crate::benchmark::{benchmark_candidate, run_baseline};
+use crate::backend::DatabaseBackend;
 use crate::config::SqlConfig;
-use crate::db::get_enriched_schema;
 use crate::report::ReportGenerator;
-use crate::types::{LlmCandidate, SqlContext, SqlMetrics, SqlPhase, SqlState};
+use crate::types::{LlmCandidate, SqlMetrics, SqlPhase, SqlState};
 
-/// SQL optimization domain implementing the generic Domain trait.
-pub struct SqlDomain {
-    pool: PgPool,
+/// SQL optimization domain, generic over the database backend.
+pub struct SqlDomain<B: DatabaseBackend> {
+    pool: B::Pool,
     llm_client: Client<AzureConfig>,
 }
 
-impl SqlDomain {
-    pub fn new(pool: PgPool, llm_client: Client<AzureConfig>) -> Self {
+impl<B: DatabaseBackend> SqlDomain<B> {
+    pub fn new(pool: B::Pool, llm_client: Client<AzureConfig>) -> Self {
         Self { pool, llm_client }
     }
 
-    pub fn pool(&self) -> &PgPool {
+    pub fn pool(&self) -> &B::Pool {
         &self.pool
-    }
-
-    fn make_context(&self, config: &SqlConfig) -> Arc<SqlContext> {
-        Arc::new(SqlContext {
-            pool: self.pool.clone(),
-            llm_client: self.llm_client.clone(),
-            config: config.clone(),
-        })
     }
 }
 
 #[async_trait]
-impl Domain for SqlDomain {
+impl<B: DatabaseBackend> Domain for SqlDomain<B> {
     type Config = SqlConfig;
-    type State = SqlState;
+    type State = SqlState<B>;
     type Candidate = LlmCandidate;
-    type Metrics = SqlMetrics;
+    type Metrics = SqlMetrics<B::PlanRepr>;
     type Phase = SqlPhase;
 
     async fn initialize(
         &self,
         config: &SqlConfig,
-    ) -> Result<(SqlState, EvalResult<SqlMetrics>)> {
-        info!("Collecting schema information...");
-        let schema = get_enriched_schema(&self.pool, &config.query).await?;
-        info!("Found {} relevant tables", schema.tables.len());
+    ) -> Result<(SqlState<B>, EvalResult<SqlMetrics<B::PlanRepr>>)> {
+        info!("Collecting schema information ({})...", B::backend_name());
+        let schema = B::get_schema(&self.pool, &config.query).await?;
+        info!("Schema collected");
 
         info!("Running baseline benchmark...");
-        let ctx = self.make_context(config);
-        let (baseline_result, baseline_targets) = run_baseline(&ctx).await?;
+        let (baseline_result, baseline_targets) =
+            B::run_baseline(&self.pool, config).await?;
         let baseline_time = baseline_result.metrics.as_ref().unwrap().average_time_ms;
         info!("Baseline: {:.2}ms", baseline_time);
 
@@ -70,7 +59,6 @@ impl Domain for SqlDomain {
         &self,
         ctx: &RoundContext<'_, Self>,
     ) -> Result<Vec<LlmCandidate>> {
-        let sql_ctx = self.make_context(ctx.config);
         let schema = ctx
             .state
             .schema
@@ -83,10 +71,10 @@ impl Domain for SqlDomain {
             .as_ref()
             .and_then(|m| m.parsed_plan.as_ref());
 
-        let phase_guidance = ctx.strategy.phase.get_phase_guidance();
+        let phase_guidance = B::phase_guidance(&ctx.strategy.phase);
 
-        crate::llm::generate_candidates(
-            &sql_ctx,
+        crate::llm::generate_candidates::<B>(
+            &self.llm_client,
             schema,
             ctx.current_best,
             ctx.previous_attempts,
@@ -100,19 +88,18 @@ impl Domain for SqlDomain {
     async fn evaluate(
         &self,
         config: &SqlConfig,
-        state: &SqlState,
+        state: &SqlState<B>,
         candidate: &LlmCandidate,
         baseline_metric: f64,
         attempt_id: usize,
-    ) -> Result<EvalResult<SqlMetrics>> {
-        let ctx = self.make_context(config);
-        benchmark_candidate(
-            &ctx,
+    ) -> Result<EvalResult<SqlMetrics<B::PlanRepr>>> {
+        B::benchmark_candidate(
+            &self.pool,
+            config,
             candidate,
             state.baseline_targets,
             Some(baseline_metric),
             attempt_id,
-            None,
         )
         .await
     }
@@ -120,17 +107,18 @@ impl Domain for SqlDomain {
     fn generate_report(
         &self,
         _config: &SqlConfig,
-        state: &SqlState,
-        baseline: &EvalResult<SqlMetrics>,
-        _best: &EvalResult<SqlMetrics>,
-        attempts: &[EvalResult<SqlMetrics>],
+        state: &SqlState<B>,
+        baseline: &EvalResult<SqlMetrics<B::PlanRepr>>,
+        _best: &EvalResult<SqlMetrics<B::PlanRepr>>,
+        attempts: &[EvalResult<SqlMetrics<B::PlanRepr>>],
     ) -> Result<String> {
         let schema = state
             .schema
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("No schema available"))?;
 
-        let mut report = ReportGenerator::new(schema.to_llm_context());
+        let schema_context = B::schema_to_llm_context(schema);
+        let mut report = ReportGenerator::new(schema_context);
 
         let baseline_metrics = baseline.metrics.as_ref().unwrap();
         report.set_baseline(baseline.clone(), &baseline_metrics.sql, &baseline_metrics.indexes);
@@ -146,7 +134,7 @@ impl Domain for SqlDomain {
         Ok(report.to_markdown())
     }
 
-    fn primary_metric(metrics: &SqlMetrics) -> f64 {
+    fn primary_metric(metrics: &SqlMetrics<B::PlanRepr>) -> f64 {
         metrics.average_time_ms
     }
 

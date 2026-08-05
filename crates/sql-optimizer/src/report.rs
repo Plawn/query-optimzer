@@ -2,8 +2,10 @@ use anyhow::Result;
 use chrono::Local;
 use optimization_framework::types::FailureReason;
 use optimization_framework::EvalResult;
+use serde::Serialize;
 use serde_json::json;
 use sqlformat::{format, FormatOptions, QueryParams};
+use std::fmt::Debug;
 use std::fs::File;
 use std::io::Write;
 use tracing::info;
@@ -103,7 +105,10 @@ impl MarkdownStyle {
     }
 }
 
-pub fn print_summary(baseline_time: f64, best_result: &EvalResult<SqlMetrics>) {
+pub fn print_summary<P: Clone + Serialize + Debug>(
+    baseline_time: f64,
+    best_result: &EvalResult<SqlMetrics<P>>,
+) {
     let final_time = best_result.metrics.as_ref().unwrap().average_time_ms;
     let total_improvement = ((baseline_time - final_time) / baseline_time) * 100.0;
 
@@ -115,26 +120,25 @@ pub fn print_summary(baseline_time: f64, best_result: &EvalResult<SqlMetrics>) {
     info!("Report saved to: optimization_report.md");
 }
 
-pub struct ReportGenerator {
-    baseline: Option<EvalResult<SqlMetrics>>,
-    best_candidate: Option<EvalResult<SqlMetrics>>,
-    attempts: Vec<EvalResult<SqlMetrics>>,
+pub struct ReportGenerator<P: Clone + Serialize + Debug> {
+    baseline: Option<EvalResult<SqlMetrics<P>>>,
+    best_candidate: Option<EvalResult<SqlMetrics<P>>>,
+    attempts: Vec<EvalResult<SqlMetrics<P>>>,
     start_time: chrono::DateTime<Local>,
     schema_snapshot: String,
-    /// SQL text for each attempt, keyed by attempt id
     sql_map: std::collections::HashMap<usize, (String, Vec<String>)>,
 }
 
-impl ReportGenerator {
-    pub fn baseline(&self) -> Option<&EvalResult<SqlMetrics>> {
+impl<P: Clone + Serialize + Debug> ReportGenerator<P> {
+    pub fn baseline(&self) -> Option<&EvalResult<SqlMetrics<P>>> {
         self.baseline.as_ref()
     }
 
-    pub fn best_candidate(&self) -> Option<&EvalResult<SqlMetrics>> {
+    pub fn best_candidate(&self) -> Option<&EvalResult<SqlMetrics<P>>> {
         self.best_candidate.as_ref()
     }
 
-    pub fn attempts(&self) -> &[EvalResult<SqlMetrics>] {
+    pub fn attempts(&self) -> &[EvalResult<SqlMetrics<P>>] {
         &self.attempts
     }
 
@@ -147,7 +151,7 @@ impl ReportGenerator {
     }
 }
 
-impl ReportGenerator {
+impl<P: Clone + Serialize + Debug> ReportGenerator<P> {
     pub fn new(schema: String) -> Self {
         Self {
             baseline: None,
@@ -159,7 +163,7 @@ impl ReportGenerator {
         }
     }
 
-    pub fn set_baseline(&mut self, res: EvalResult<SqlMetrics>, sql: &str, indexes: &[String]) {
+    pub fn set_baseline(&mut self, res: EvalResult<SqlMetrics<P>>, sql: &str, indexes: &[String]) {
         self.sql_map
             .insert(res.id, (sql.to_string(), indexes.to_vec()));
         self.baseline = Some(res.clone());
@@ -168,7 +172,7 @@ impl ReportGenerator {
 
     pub fn add_attempt(
         &mut self,
-        res: EvalResult<SqlMetrics>,
+        res: EvalResult<SqlMetrics<P>>,
         sql: &str,
         indexes: &[String],
     ) {

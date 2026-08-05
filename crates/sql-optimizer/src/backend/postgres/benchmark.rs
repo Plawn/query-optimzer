@@ -3,57 +3,31 @@ use once_cell::sync::Lazy;
 use optimization_framework::types::FailureReason;
 use optimization_framework::EvalResult;
 use regex::Regex;
-use std::sync::Arc;
 use std::time::Instant;
 use tracing::{info, instrument, warn};
 
-use crate::db::{check_hypothetical_utility, get_checksum, get_query_plan};
-use crate::explain_parser::parse_explain_text;
-use crate::types::{LlmCandidate, OptimizationType, SqlContext, SqlMetrics};
-use crate::utils::clean_sql;
+use super::db::{check_hypothetical_utility, get_checksum, get_query_plan};
+use super::explain::parse_explain_text;
+use crate::config::SqlConfig;
+use crate::types::{LlmCandidate, SqlMetrics};
+use crate::utils::{categorize_db_error, clean_sql, parse_optimization_type};
 
-const PARAM_VARIANCE_WARN_THRESHOLD: f64 = 50.0;
-
-fn categorize_db_error(err: &str) -> FailureReason {
-    if err.contains("syntax") {
-        FailureReason::Syntax(err.to_string())
-    } else if err.contains("timeout") || err.contains("canceling statement") {
-        FailureReason::Timeout
-    } else {
-        FailureReason::Runtime(err.to_string())
-    }
-}
+use super::types::ParsedPlan;
 
 static TABLE_FROM_INDEX: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)ON\s+([a-zA-Z0-9_.\x22]+)").unwrap()
 });
 
-fn parse_optimization_type(s: Option<&str>) -> Option<OptimizationType> {
-    match s?.to_lowercase().as_str() {
-        "addindex" | "add_index" => Some(OptimizationType::AddIndex),
-        "addcoveringindex" | "add_covering_index" => Some(OptimizationType::AddCoveringIndex),
-        "addcompositeindex" | "add_composite_index" => Some(OptimizationType::AddCompositeIndex),
-        "addpartialindex" | "add_partial_index" => Some(OptimizationType::AddPartialIndex),
-        "rewritesubquery" | "rewrite_subquery" => Some(OptimizationType::RewriteSubquery),
-        "rewritejoin" | "rewrite_join" => Some(OptimizationType::RewriteJoin),
-        "changejoinorder" | "change_join_order" => Some(OptimizationType::ChangeJoinOrder),
-        "addlimit" | "add_limit" => Some(OptimizationType::AddLimit),
-        "useexists" | "use_exists" => Some(OptimizationType::UseExists),
-        "addmaterialization" | "add_materialization" => Some(OptimizationType::AddMaterialization),
-        other => Some(OptimizationType::Other(other.to_string())),
-    }
-}
-
-#[instrument(skip(ctx, candidate), fields(candidate = %candidate.name))]
+#[instrument(skip(pool, config, candidate), fields(candidate = %candidate.name))]
 pub async fn benchmark_candidate(
-    ctx: &Arc<SqlContext>,
+    pool: &sqlx::PgPool,
+    config: &SqlConfig,
     candidate: &LlmCandidate,
     baseline_targets: Option<(i64, i64)>,
     baseline_time: Option<f64>,
     attempt_id: usize,
-    timeout_sec: Option<u64>,
-) -> Result<EvalResult<SqlMetrics>> {
-    let timeout = timeout_sec.unwrap_or(ctx.config.bench_timeout_sec);
+) -> Result<EvalResult<SqlMetrics<ParsedPlan>>> {
+    let timeout = config.bench_timeout_sec;
     let clean_sql_str = clean_sql(&candidate.sql);
 
     let optimization_type = parse_optimization_type(candidate.optimization_type.as_deref());
@@ -71,9 +45,13 @@ pub async fn benchmark_candidate(
     };
 
     // 1. HypoPG Check
-    if !candidate.indexes.is_empty() && ctx.config.use_hypopg {
+    let use_hypopg = match &config.backend {
+        crate::config::BackendConfig::Postgres(pg) => pg.use_hypopg,
+        _ => false,
+    };
+    if !candidate.indexes.is_empty() && use_hypopg {
         for idx in &candidate.indexes {
-            match check_hypothetical_utility(ctx, &clean_sql_str, idx).await {
+            match check_hypothetical_utility(pool, config, &clean_sql_str, idx).await {
                 Ok(used) => {
                     if !used {
                         res.failure_reason = FailureReason::DomainSpecific("Planner Rejected Index (HypoPG)".to_string());
@@ -90,7 +68,7 @@ pub async fn benchmark_candidate(
     }
 
     // 2. Real Execution
-    let mut tx = ctx.pool.begin().await?;
+    let mut tx = pool.begin().await?;
     let _ = sqlx::query(&format!(
         "SET LOCAL statement_timeout = '{}'",
         timeout.saturating_mul(1000)
@@ -147,13 +125,13 @@ pub async fn benchmark_candidate(
     let parsed_plan = parse_explain_text(&plan);
 
     // Warmup runs
-    for _ in 0..ctx.config.warmup_runs {
+    for _ in 0..config.warmup_runs {
         let _ = sqlx::query(&clean_sql_str).fetch_all(&mut *tx).await;
     }
 
     // Measurement runs
     let mut durations = Vec::new();
-    for _ in 0..ctx.config.measure_runs {
+    for _ in 0..config.measure_runs {
         let t0 = Instant::now();
         match sqlx::query(&clean_sql_str).fetch_all(&mut *tx).await {
             Ok(_) => {
@@ -207,17 +185,20 @@ pub async fn benchmark_candidate(
     Ok(res)
 }
 
-pub async fn run_baseline(ctx: &Arc<SqlContext>) -> Result<(EvalResult<SqlMetrics>, (i64, i64))> {
+pub async fn run_baseline(
+    pool: &sqlx::PgPool,
+    config: &SqlConfig,
+) -> Result<(EvalResult<SqlMetrics<ParsedPlan>>, (i64, i64))> {
     info!("Running baseline...");
     let baseline_cand = LlmCandidate {
         name: "Baseline".into(),
         analysis: "Initial baseline execution".into(),
-        sql: ctx.config.query.clone(),
+        sql: config.query.clone(),
         indexes: vec![],
         optimization_type: None,
     };
 
-    let result = benchmark_candidate(ctx, &baseline_cand, None, None, 0, None).await?;
+    let result = benchmark_candidate(pool, config, &baseline_cand, None, None, 0).await?;
 
     if !result.is_valid {
         return Err(anyhow!("Baseline query failed: {}", result.failure_reason));
@@ -226,52 +207,43 @@ pub async fn run_baseline(ctx: &Arc<SqlContext>) -> Result<(EvalResult<SqlMetric
     let baseline_time = result.metrics.as_ref().unwrap().average_time_ms;
     info!("Baseline: {:.2}ms", baseline_time);
 
-    let mut tx = ctx.pool.begin().await?;
-    let (_, checksum) = get_checksum(&mut tx, &ctx.config.query).await?;
+    let mut tx = pool.begin().await?;
+    let (_, checksum) = get_checksum(&mut tx, &config.query).await?;
     tx.rollback().await?;
     let baseline_targets = (result.metrics.as_ref().unwrap().rows_returned, checksum);
 
     Ok((result, baseline_targets))
 }
 
-fn has_param_placeholders(sql: &str) -> bool {
-    sql.contains("$1")
-}
-
-fn substitute_params(sql: &str, params: &[String]) -> String {
-    let mut result = sql.to_string();
-    for (i, param) in params.iter().enumerate() {
-        let placeholder = format!("${}", i + 1);
-        result = result.replace(&placeholder, param);
-    }
-    result
-}
-
-pub async fn test_parameter_variations(ctx: &Arc<SqlContext>, best_sql: &str) {
-    if best_sql == ctx.config.query {
+pub async fn test_parameter_variations(
+    pool: &sqlx::PgPool,
+    config: &SqlConfig,
+    best_sql: &str,
+) {
+    if best_sql == config.query {
         return;
     }
 
-    if !has_param_placeholders(best_sql) {
+    if !best_sql.contains("$1") {
         return;
     }
 
-    if ctx.config.param_variations.is_empty() {
+    if config.param_variations.is_empty() {
         info!("Skipping parameter variation test (no param_variations configured)");
         return;
     }
 
     info!(
         "Testing query stability with {} parameter variations...",
-        ctx.config.param_variations.len()
+        config.param_variations.len()
     );
 
     let mut times: Vec<f64> = Vec::new();
 
-    for (i, params) in ctx.config.param_variations.iter().enumerate() {
+    for (i, params) in config.param_variations.iter().enumerate() {
         let varied_sql = substitute_params(best_sql, params);
 
-        let mut tx = match ctx.pool.begin().await {
+        let mut tx = match pool.begin().await {
             Ok(tx) => tx,
             Err(e) => {
                 warn!("  Variation {}: failed to begin transaction: {}", i + 1, e);
@@ -280,7 +252,7 @@ pub async fn test_parameter_variations(ctx: &Arc<SqlContext>, best_sql: &str) {
         };
         let _ = sqlx::query(&format!(
             "SET LOCAL statement_timeout = '{}'",
-            ctx.config.bench_timeout_sec.saturating_mul(1000)
+            config.bench_timeout_sec.saturating_mul(1000)
         ))
         .execute(&mut *tx)
         .await;
@@ -307,7 +279,7 @@ pub async fn test_parameter_variations(ctx: &Arc<SqlContext>, best_sql: &str) {
         let min_time = times.iter().cloned().fold(f64::MAX, f64::min);
         let variance = (max_time - min_time) / min_time * 100.0;
 
-        if variance > PARAM_VARIANCE_WARN_THRESHOLD {
+        if variance > 50.0 {
             warn!(
                 "Query performance varies significantly across parameters ({:.1}% variance)",
                 variance
@@ -319,4 +291,13 @@ pub async fn test_parameter_variations(ctx: &Arc<SqlContext>, best_sql: &str) {
             );
         }
     }
+}
+
+fn substitute_params(sql: &str, params: &[String]) -> String {
+    let mut result = sql.to_string();
+    for (i, param) in params.iter().enumerate() {
+        let placeholder = format!("${}", i + 1);
+        result = result.replace(&placeholder, param);
+    }
+    result
 }

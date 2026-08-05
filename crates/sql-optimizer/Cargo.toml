@@ -2,18 +2,24 @@
 name = "sql-optimizer"
 version = "0.1.0"
 edition = "2024"
-description = "SQL query optimization domain using Azure OpenAI and PostgreSQL, built on optimization-framework"
+description = "SQL query optimization domain using Azure OpenAI, supporting PostgreSQL and ClickHouse, built on optimization-framework"
 readme = "README.md"
 
 [lib]
 name = "sql_optimizer"
 path = "src/lib.rs"
 
+[features]
+default = ["postgres"]
+postgres = ["dep:sqlx"]
+clickhouse = ["dep:clickhouse"]
+
 [dependencies]
 optimization-framework = { path = "../optimization-framework" }
 llm-utils = { path = "../llm-utils" }
 tokio = { version = "1", features = ["full"] }
-sqlx = { version = "0.8", features = ["runtime-tokio-native-tls", "postgres", "json"] }
+sqlx = { version = "0.8", features = ["runtime-tokio-native-tls", "postgres", "json"], optional = true }
+clickhouse = { version = "0.13", features = ["inserter"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml = "0.9"

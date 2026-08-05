@@ -1,0 +1,17 @@
+backend: clickhouse
+
+database_url: "http://localhost:8123"
+
+use_projections: true
+use_materialized_views: true
+
+max_rounds: 7
+bench_timeout_sec: 30
+
+query: |
+  SELECT
+    count(*) AS c,
+    status
+  FROM events
+  WHERE created_at >= '2024-01-01'
+  GROUP BY status

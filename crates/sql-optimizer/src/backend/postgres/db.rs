@@ -1,9 +1,8 @@
 use anyhow::{anyhow, Result};
 use sqlx::{PgPool, Row};
-use std::sync::Arc;
 
-use crate::types::{
-    ColumnStats, EnrichedSchema, ForeignKey, IndexStats, SqlContext, TableConstraint, TableSchema,
+use super::types::{
+    ColumnStats, EnrichedSchema, ForeignKey, IndexStats, TableConstraint, TableSchema,
 };
 use crate::utils::extract_tables_from_sql;
 
@@ -244,14 +243,19 @@ pub async fn get_checksum(
 }
 
 pub async fn check_hypothetical_utility(
-    ctx: &Arc<SqlContext>,
+    pool: &PgPool,
+    config: &crate::config::SqlConfig,
     sql: &str,
     index_def: &str,
 ) -> Result<bool> {
-    if !ctx.config.use_hypopg {
+    let use_hypopg = match &config.backend {
+        crate::config::BackendConfig::Postgres(pg) => pg.use_hypopg,
+        _ => false,
+    };
+    if !use_hypopg {
         return Ok(true);
     }
-    let mut tx = ctx.pool.begin().await?;
+    let mut tx = pool.begin().await?;
     let _ = sqlx::query("CREATE EXTENSION IF NOT EXISTS hypopg")
         .execute(&mut *tx)
         .await;

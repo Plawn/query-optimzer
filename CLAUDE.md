@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-A Rust-based optimization toolkit built on a **generic optimization framework**. The project contains a reusable framework crate and two domain implementations: **SQL query optimization** and **code optimization**. The framework can be extended with additional domains (prompt optimization, etc.).
+A Rust-based optimization toolkit built on a **generic optimization framework**. The project contains a reusable framework crate and two domain implementations: **SQL query optimization** (supporting PostgreSQL and ClickHouse backends) and **code optimization**. The framework can be extended with additional domains (prompt optimization, etc.).
 
 ## Build & Run Commands
 
@@ -12,8 +12,11 @@ A Rust-based optimization toolkit built on a **generic optimization framework**.
 # Build the project
 cargo build
 
-# Run the SQL optimizer
+# Run the SQL optimizer (PostgreSQL, default)
 cargo run --bin sql-optimizer
+
+# Run the SQL optimizer with ClickHouse backend
+cargo run --bin sql-optimizer -- --config clickhouse-config.yaml
 
 # Run the code optimizer
 cargo run --bin code-optimizer
@@ -44,7 +47,7 @@ cargo tree -p code-optimizer
 - `AZURE_OPENAI_ENDPOINT` - Azure OpenAI API endpoint
 - `AZURE_OPENAI_API_KEY` - Azure OpenAI API key
 - `AZURE_DEPLOYMENT_ID` - Azure OpenAI deployment ID
-- `DATABASE_URL` - PostgreSQL connection string (can also be set in config.yaml)
+- `DATABASE_URL` - Fallback database connection string (overridden by config.yaml `database_url`)
 - `TARGET_QUERY` - Optional: override the query from config.yaml
 
 ### Code Optimizer
@@ -75,13 +78,22 @@ CLI args override values from the config file.
 
 ### SQL Optimizer (`config.yaml`)
 
-- `database_url` - PostgreSQL connection string
+Common fields:
+- `backend` - Backend type: `postgres` or `clickhouse`
 - `query` - The SQL query to optimize
 - `warmup_runs` - Warmup iterations before measuring (default: 2)
 - `measure_runs` - Measurement iterations (default: 7)
 - `max_rounds` - Maximum optimization rounds (default: 7)
 - `bench_timeout_sec` - Query timeout in seconds (default: 30)
+
+PostgreSQL-specific fields (flattened at top level when `backend: postgres`):
+- `database_url` - PostgreSQL connection string
 - `use_hypopg` - Enable HypoPG hypothetical index testing (default: false)
+
+ClickHouse-specific fields (flattened at top level when `backend: clickhouse`):
+- `database_url` - ClickHouse HTTP endpoint
+- `use_projections` - Enable projection suggestions (default: false)
+- `use_materialized_views` - Enable materialized view suggestions (default: false)
 
 ### Code Optimizer (`code-config.yaml`)
 
@@ -104,7 +116,8 @@ Cargo workspace with a generic framework crate, two domain crates, and two CLI b
 ```
 sql-optimizer/                      (workspace root)
 ├── Cargo.toml                      (workspace + [[bin]])
-├── config.yaml                     (SQL optimizer settings)
+├── config.yaml                     (SQL optimizer settings - PostgreSQL)
+├── clickhouse-config.yaml          (SQL optimizer settings - ClickHouse)
 ├── code-config.yaml                (Code optimizer settings)
 ├── crates/
 │   ├── optimization-framework/     (generic framework, 0 SQL deps)
@@ -122,21 +135,34 @@ sql-optimizer/                      (workspace root)
 │   │       ├── history.rs          # OptimizationHistory (String-keyed)
 │   │       └── types.rs            # EvalResult<M>, FailureReason
 │   │
-│   ├── sql-optimizer/              (SQL domain)
-│   │   ├── Cargo.toml
+│   ├── sql-optimizer/              (SQL domain, multi-backend)
+│   │   ├── Cargo.toml              # Features: postgres (default), clickhouse
 │   │   └── src/
 │   │       ├── lib.rs              # Re-exports + framework re-exports
-│   │       ├── domain.rs           # SqlDomain implementing Domain trait
-│   │       ├── config.rs           # SqlConfig (database_url, query, etc.)
-│   │       ├── progress.rs         # ConsoleProgress for CLI
-│   │       ├── types.rs            # SQL types: EnrichedSchema, SqlMetrics, LlmCandidate,
-│   │       │                       #   SqlPhase, SqlState, SqlContext, PlanNode, etc.
-│   │       ├── benchmark.rs        # SQL benchmarking (transactions, checksums, timing)
-│   │       ├── llm.rs              # Azure OpenAI prompt engineering
-│   │       ├── db.rs               # PostgreSQL operations (schema, EXPLAIN, checksums)
-│   │       ├── explain_parser.rs   # EXPLAIN plan parsing + problem diagnosis
-│   │       ├── report.rs           # Markdown report generation
-│   │       └── utils.rs            # JSON extraction, SQL cleaning, table parsing
+│   │       ├── domain.rs           # SqlDomain<B: DatabaseBackend> implementing Domain trait
+│   │       ├── config.rs           # SqlConfig + BackendConfig enum (postgres/clickhouse)
+│   │       ├── progress.rs         # ConsoleProgress (generic over backend)
+│   │       ├── types.rs            # Shared types: SqlMetrics<P>, SqlState<B>, LlmCandidate,
+│   │       │                       #   SqlPhase, ProblemDiagnosis, OptimizationType
+│   │       ├── llm.rs              # Azure OpenAI prompt engineering (generic over backend)
+│   │       ├── report.rs           # Markdown report generation (generic over plan type)
+│   │       ├── utils.rs            # SQL cleaning, table parsing, error categorization
+│   │       └── backend/
+│   │           ├── mod.rs          # DatabaseBackend trait definition
+│   │           ├── postgres/
+│   │           │   ├── mod.rs      # PostgresBackend + impl DatabaseBackend
+│   │           │   ├── types.rs    # EnrichedSchema, ParsedPlan, PlanNode, etc.
+│   │           │   ├── db.rs       # PostgreSQL schema introspection, EXPLAIN, checksums
+│   │           │   ├── explain.rs  # EXPLAIN plan parsing + problem diagnosis
+│   │           │   ├── benchmark.rs # Benchmarking (transactions, timing)
+│   │           │   └── prompts.rs  # LLM prompt constants for PostgreSQL
+│   │           └── clickhouse/     # (behind "clickhouse" feature flag)
+│   │               ├── mod.rs      # ClickHouseBackend + impl DatabaseBackend
+│   │               ├── types.rs    # ClickHouseSchema, ClickHousePlan, etc.
+│   │               ├── db.rs       # ClickHouse schema via system tables
+│   │               ├── explain.rs  # EXPLAIN JSON parsing
+│   │               ├── benchmark.rs # Benchmarking (no transactions, DDL cleanup)
+│   │               └── prompts.rs  # LLM prompt constants for ClickHouse
 │   │
 │   └── code-optimizer/             (Code domain, 0 SQL deps)
 │       ├── Cargo.toml
@@ -189,14 +215,30 @@ pub trait Domain: Send + Sync + 'static {
 
 ## Library Usage
 
-### SQL Optimizer
+### SQL Optimizer (PostgreSQL)
 
 ```rust
 use sql_optimizer::{
-    SqlConfig, SqlDomain, OptimizationEngine, InMemorySessionStore, ProgressCallback,
+    SqlConfig, SqlDomain, PostgresBackend, OptimizationEngine, InMemorySessionStore,
 };
 
-let domain = SqlDomain::new(pool, llm_client);
+let domain = SqlDomain::<PostgresBackend>::new(pool, llm_client);
+let store = InMemorySessionStore::new();
+let engine = OptimizationEngine::new(domain, store);
+let session_id = engine.start(config, None).await?;
+let result = engine.run_to_completion(&session_id, None, None).await?;
+let report = engine.generate_report(&session_id).await?;
+```
+
+### SQL Optimizer (ClickHouse)
+
+```rust
+use sql_optimizer::{
+    SqlConfig, SqlDomain, ClickHouseBackend, OptimizationEngine, InMemorySessionStore,
+};
+
+let client = clickhouse::Client::default().with_url("http://localhost:8123");
+let domain = SqlDomain::<ClickHouseBackend>::new(client, llm_client);
 let store = InMemorySessionStore::new();
 let engine = OptimizationEngine::new(domain, store);
 let session_id = engine.start(config, None).await?;
@@ -253,7 +295,8 @@ Both strategies automatically transition after 2 rounds without improvement.
 
 ### SQL Domain (`sql-optimizer`)
 - All framework deps plus:
-- `sqlx` - Async PostgreSQL driver
+- `sqlx` - Async PostgreSQL driver (optional, `postgres` feature)
+- `clickhouse` - ClickHouse HTTP client (optional, `clickhouse` feature)
 - `sqlparser` - SQL AST parsing
 - `sqlformat` - SQL pretty-printing
 - `async-openai` - Azure OpenAI client
@@ -280,8 +323,11 @@ See `crates/optimization-framework/TUTORIAL.md` for a step-by-step guide on impl
 
 ## Notes
 
-- SQL optimizer: all attempts run inside rolled-back transactions to avoid side effects
+- SQL optimizer (PostgreSQL): all attempts run inside rolled-back transactions to avoid side effects
+- SQL optimizer (ClickHouse): DDL changes (skip indexes, projections) are explicitly cleaned up after each evaluation (no transaction support for DDL)
 - Code optimizer: all diffs are reverted after each evaluation; the working tree always returns to baseline
 - The `edition = "2024"` in Cargo.toml requires Rust nightly or recent stable
 - The framework crate has **zero** SQL/LLM dependencies - verify with `cargo tree -p optimization-framework`
 - The code-optimizer crate has **zero** SQL dependencies - verify with `cargo tree -p code-optimizer`
+- The sql-optimizer crate uses feature flags: `postgres` (default) and `clickhouse` - each backend's deps are optional
+- `SqlDomain<B: DatabaseBackend>` is generic over the backend; each backend provides its own schema types, plan types, benchmarking, and LLM prompts
