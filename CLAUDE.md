@@ -92,6 +92,7 @@ PostgreSQL-specific fields (flattened at top level when `backend: postgres`):
 
 ClickHouse-specific fields (flattened at top level when `backend: clickhouse`):
 - `database_url` - ClickHouse HTTP endpoint
+- `allow_ddl` - Explicit opt-in for non-transactional ClickHouse DDL (default: false)
 - `use_projections` - Enable projection suggestions (default: false)
 - `use_materialized_views` - Enable materialized view suggestions (default: false)
 
@@ -324,7 +325,7 @@ See `crates/optimization-framework/TUTORIAL.md` for a step-by-step guide on impl
 ## Notes
 
 - SQL optimizer (PostgreSQL): all attempts run inside rolled-back transactions to avoid side effects
-- SQL optimizer (ClickHouse): DDL changes (skip indexes, projections) are explicitly cleaned up after each evaluation (no transaction support for DDL)
+- SQL optimizer (ClickHouse): DDL is disabled by default because ClickHouse cannot roll it back transactionally; when explicitly enabled, recognized changes are cleaned up after completed evaluations
 - Code optimizer: all diffs are reverted after each evaluation; the working tree always returns to baseline
 - The `edition = "2024"` in Cargo.toml requires Rust nightly or recent stable
 - The framework crate has **zero** SQL/LLM dependencies - verify with `cargo tree -p optimization-framework`

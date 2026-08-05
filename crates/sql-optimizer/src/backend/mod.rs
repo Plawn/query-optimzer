@@ -1,10 +1,11 @@
-pub mod postgres;
 #[cfg(feature = "clickhouse")]
 pub mod clickhouse;
+#[cfg(feature = "postgres")]
+pub mod postgres;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{Serialize, de::DeserializeOwned};
 use std::fmt::Debug;
 
 use crate::config::SqlConfig;

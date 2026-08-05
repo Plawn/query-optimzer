@@ -106,15 +106,15 @@ pub async fn benchmark_candidate(
         }
     };
 
-    if let Some((base_cnt, base_hash)) = baseline_targets {
-        if cnt != base_cnt || hash != base_hash {
-            res.failure_reason = FailureReason::Logic(format!(
-                "Data Mismatch! Got {} rows (expected {}), hash differs",
-                cnt, base_cnt
-            ));
-            let _ = tx.rollback().await;
-            return Ok(res);
-        }
+    if let Some((base_cnt, base_hash)) = baseline_targets
+        && (cnt != base_cnt || hash != base_hash)
+    {
+        res.failure_reason = FailureReason::Logic(format!(
+            "Data Mismatch! Got {} rows (expected {}), hash differs",
+            cnt, base_cnt
+        ));
+        let _ = tx.rollback().await;
+        return Ok(res);
     }
 
     // 4. Plan & Benchmark

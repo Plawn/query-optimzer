@@ -1,7 +1,7 @@
 use anyhow::Result;
-use async_openai::{config::AzureConfig, Client};
-use optimization_framework::types::FailureReason;
+use async_openai::{Client, config::AzureConfig};
 use optimization_framework::EvalResult;
+use optimization_framework::types::FailureReason;
 
 use crate::backend::DatabaseBackend;
 use crate::types::{LlmCandidate, LlmProposal, SqlMetrics};
@@ -53,13 +53,13 @@ fn build_failure_log<P>(previous_attempts: &[EvalResult<SqlMetrics<P>>]) -> Stri
                 ));
             }
             FailureReason::None => {
-                if let Some(imp) = att.improvement_pct {
-                    if imp < 0.0 {
-                        failure_log.push_str(&format!(
-                            "- SLOWER: '{}' was {:.1}% slower\n",
-                            att.name, -imp
-                        ));
-                    }
+                if let Some(imp) = att.improvement_pct
+                    && imp < 0.0
+                {
+                    failure_log.push_str(&format!(
+                        "- SLOWER: '{}' was {:.1}% slower\n",
+                        att.name, -imp
+                    ));
                 }
             }
             _ => {}

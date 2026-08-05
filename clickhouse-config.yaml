@@ -2,6 +2,7 @@ backend: clickhouse
 
 database_url: "http://localhost:8123"
 
+allow_ddl: true
 use_projections: true
 use_materialized_views: true
 

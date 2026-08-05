@@ -49,7 +49,7 @@ pub async fn send_chat_completion<C: Config>(
         .response_format(ChatCompletionResponseFormat {
             r#type: ChatCompletionResponseFormatType::JsonObject,
         })
-        .temperature(0.2)
+        .temperature(0.2_f32)
         .build()?;
 
     let response = client

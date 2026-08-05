@@ -9,14 +9,13 @@ pub async fn get_schema(client: &Client, query: &str) -> Result<ClickHouseSchema
 
     let tables_to_scan: Vec<String> = if relevant_tables.is_empty() {
         // Fallback: get most active tables
-        let rows = client
+        client
             .query(
                 "SELECT name FROM system.tables WHERE database = currentDatabase() ORDER BY total_bytes DESC LIMIT 5",
             )
             .fetch_all::<String>()
             .await
-            .unwrap_or_default();
-        rows
+            .unwrap_or_default()
     } else {
         relevant_tables.into_iter().collect()
     };

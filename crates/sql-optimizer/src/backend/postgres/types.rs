@@ -157,7 +157,7 @@ pub enum PlanNodeType {
 }
 
 impl PlanNodeType {
-    pub fn from_str(s: &str) -> Self {
+    pub fn from_explain_text(s: &str) -> Self {
         match s {
             s if s.contains("Seq Scan") => PlanNodeType::SeqScan,
             s if s.contains("Index Only Scan") => PlanNodeType::IndexOnlyScan,

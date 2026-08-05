@@ -284,11 +284,11 @@ impl<P: Clone + Serialize + Debug> ReportGenerator<P> {
 
         for attempt in &self.attempts {
             let is_improvement = attempt.is_valid
-                && baseline_time.map_or(false, |base_ms| {
+                && baseline_time.is_some_and(|base_ms| {
                     attempt
                         .metrics
                         .as_ref()
-                        .map_or(false, |m| m.average_time_ms < base_ms)
+                        .is_some_and(|m| m.average_time_ms < base_ms)
                 });
             let icon = style.attempt_icon(attempt.is_valid, is_improvement);
 

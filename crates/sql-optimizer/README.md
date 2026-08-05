@@ -55,6 +55,8 @@ cargo run --bin sql-optimizer
 # clickhouse-config.yaml
 backend: clickhouse
 database_url: "http://localhost:8123"
+# Explicit opt-in: ClickHouse DDL is not transactional.
+allow_ddl: true
 query: |
   SELECT count(*), status
   FROM events
@@ -64,7 +66,7 @@ max_rounds: 7
 ```
 
 ```bash
-cargo run --bin sql-optimizer
+cargo run --bin sql-optimizer -- --config clickhouse-config.yaml
 ```
 
 ## Configuration
@@ -95,6 +97,7 @@ cargo run --bin sql-optimizer
 | Field | Default | Description |
 |-------|---------|-------------|
 | `database_url` | **required** | ClickHouse HTTP endpoint |
+| `allow_ddl` | `false` | Explicitly allow non-transactional DDL during benchmarks |
 | `use_projections` | `false` | Enable projection suggestions |
 | `use_materialized_views` | `false` | Enable materialized view suggestions |
 
@@ -198,7 +201,7 @@ Every candidate is validated before timing:
 
 - **Checksum**: row count and hash of results must match the baseline
 - **Semantic equivalence**: prevents optimizations that change query behavior
-- **DDL safety**: rejects unsafe statements (DROP, ALTER TABLE, TRUNCATE)
+- **DDL safety**: ClickHouse DDL is disabled by default, limited to recognized reversible forms when enabled, and cleaned up after each completed evaluation
 
 ### Improvement Calculation
 
@@ -234,7 +237,7 @@ use sql_optimizer::{
 };
 use std::sync::Arc;
 
-let config: SqlConfig = sql_optimizer::load_config(None);
+let config: SqlConfig = sql_optimizer::load_config(None)?;
 let domain = SqlDomain::<PostgresBackend>::new(pool, llm_client);
 let store = InMemorySessionStore::new();
 let engine = OptimizationEngine::new(domain, store);
@@ -256,7 +259,7 @@ use sql_optimizer::{
 use std::sync::Arc;
 
 let client = clickhouse::Client::default().with_url("http://localhost:8123");
-let config: SqlConfig = sql_optimizer::load_config(Some("clickhouse-config.yaml"));
+let config: SqlConfig = sql_optimizer::load_config(Some("clickhouse-config.yaml"))?;
 let domain = SqlDomain::<ClickHouseBackend>::new(client, llm_client);
 let store = InMemorySessionStore::new();
 let engine = OptimizationEngine::new(domain, store);
@@ -293,6 +296,11 @@ let report = engine.generate_report(&session_id).await?;
 Build with both:
 ```bash
 cargo build -p sql-optimizer --features postgres,clickhouse
+```
+
+Build ClickHouse without PostgreSQL dependencies:
+```bash
+cargo build -p sql-optimizer --no-default-features --features clickhouse
 ```
 
 ## Dependencies

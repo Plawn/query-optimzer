@@ -1,5 +1,5 @@
 use anyhow::Result;
-use async_openai::{config::AzureConfig, Client};
+use async_openai::{Client, config::AzureConfig};
 use async_trait::async_trait;
 use optimization_framework::{Domain, EvalResult, RoundContext};
 use tracing::info;
@@ -42,8 +42,7 @@ impl<B: DatabaseBackend> Domain for SqlDomain<B> {
         info!("Schema collected");
 
         info!("Running baseline benchmark...");
-        let (baseline_result, baseline_targets) =
-            B::run_baseline(&self.pool, config).await?;
+        let (baseline_result, baseline_targets) = B::run_baseline(&self.pool, config).await?;
         let baseline_time = baseline_result.metrics.as_ref().unwrap().average_time_ms;
         info!("Baseline: {:.2}ms", baseline_time);
 
@@ -55,10 +54,7 @@ impl<B: DatabaseBackend> Domain for SqlDomain<B> {
         Ok((state, baseline_result))
     }
 
-    async fn generate_candidates(
-        &self,
-        ctx: &RoundContext<'_, Self>,
-    ) -> Result<Vec<LlmCandidate>> {
+    async fn generate_candidates(&self, ctx: &RoundContext<'_, Self>) -> Result<Vec<LlmCandidate>> {
         let schema = ctx
             .state
             .schema
@@ -71,7 +67,21 @@ impl<B: DatabaseBackend> Domain for SqlDomain<B> {
             .as_ref()
             .and_then(|m| m.parsed_plan.as_ref());
 
-        let phase_guidance = B::phase_guidance(&ctx.strategy.phase);
+        let mut phase_guidance = B::phase_guidance(&ctx.strategy.phase).to_string();
+        if let crate::config::BackendConfig::ClickHouse(ch) = &ctx.config.backend {
+            if !ch.allow_ddl {
+                phase_guidance.push_str(
+                    " DDL is disabled by configuration. Propose query rewrites only and leave indexes empty.",
+                );
+            } else {
+                if !ch.use_projections {
+                    phase_guidance.push_str(" Do not propose projections.");
+                }
+                if !ch.use_materialized_views {
+                    phase_guidance.push_str(" Do not propose materialized views.");
+                }
+            }
+        }
 
         crate::llm::generate_candidates::<B>(
             &self.llm_client,
@@ -80,7 +90,7 @@ impl<B: DatabaseBackend> Domain for SqlDomain<B> {
             ctx.previous_attempts,
             parsed_plan,
             ctx.history,
-            phase_guidance,
+            &phase_guidance,
         )
         .await
     }
@@ -121,7 +131,11 @@ impl<B: DatabaseBackend> Domain for SqlDomain<B> {
         let mut report = ReportGenerator::new(schema_context);
 
         let baseline_metrics = baseline.metrics.as_ref().unwrap();
-        report.set_baseline(baseline.clone(), &baseline_metrics.sql, &baseline_metrics.indexes);
+        report.set_baseline(
+            baseline.clone(),
+            &baseline_metrics.sql,
+            &baseline_metrics.indexes,
+        );
 
         for attempt in attempts {
             if let Some(m) = &attempt.metrics {
@@ -160,9 +174,6 @@ impl<B: DatabaseBackend> Domain for SqlDomain<B> {
     }
 
     fn candidate_info(candidate: &LlmCandidate) -> (String, Option<String>) {
-        (
-            candidate.name.clone(),
-            candidate.optimization_type.clone(),
-        )
+        (candidate.name.clone(), candidate.optimization_type.clone())
     }
 }

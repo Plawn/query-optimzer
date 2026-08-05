@@ -81,7 +81,7 @@ pub fn parse_explain_text(explain_output: &str) -> ParsedPlan {
             let end_cost: f64 = caps[4].parse().unwrap_or(0.0);
             let estimated_rows: f64 = caps[5].parse().unwrap_or(0.0);
 
-            let node_type = PlanNodeType::from_str(node_text);
+            let node_type = PlanNodeType::from_explain_text(node_text);
             let table_name = TABLE_PATTERN.captures(node_text).map(|c| c[1].to_string());
             let index_name = INDEX_PATTERN.captures(node_text).map(|c| c[1].to_string());
 
@@ -372,21 +372,21 @@ fn diagnose_ineffective_indexes(plan: &ParsedPlan) -> Vec<ProblemDiagnosis> {
             continue;
         }
 
-        if let Some(removed) = node.rows_removed_by_filter {
-            if removed > node.actual_rows * 2 {
-                problems.push(ProblemDiagnosis {
-                    category: OptimizationCategory::IneffectiveIndex,
-                    severity: 0.5,
-                    description: format!(
-                        "Index on '{}' not selective enough - {} rows filtered after index scan",
-                        node.table_name.as_deref().unwrap_or("unknown"),
-                        removed
-                    ),
-                    affected_tables: node.table_name.iter().cloned().collect(),
-                    suggested_approach:
-                        "Use a more selective composite index or partial index".to_string(),
-                });
-            }
+        if let Some(removed) = node.rows_removed_by_filter
+            && removed > node.actual_rows * 2
+        {
+            problems.push(ProblemDiagnosis {
+                category: OptimizationCategory::IneffectiveIndex,
+                severity: 0.5,
+                description: format!(
+                    "Index on '{}' not selective enough - {} rows filtered after index scan",
+                    node.table_name.as_deref().unwrap_or("unknown"),
+                    removed
+                ),
+                affected_tables: node.table_name.iter().cloned().collect(),
+                suggested_approach:
+                    "Use a more selective composite index or partial index".to_string(),
+            });
         }
     }
 

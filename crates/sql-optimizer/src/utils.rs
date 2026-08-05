@@ -29,7 +29,7 @@ fn visit_table_factor(factor: &TableFactor, tables: &mut HashSet<String>) {
             let clean = t
                 .replace('"', "")
                 .split('.')
-                .last()
+                .next_back()
                 .unwrap_or(&t)
                 .to_string();
             tables.insert(clean);

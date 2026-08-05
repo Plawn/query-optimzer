@@ -32,7 +32,7 @@ fn parse_plan_value(value: &serde_json::Value) -> Vec<ClickHousePlanNode> {
             let children = map
                 .get("Plans")
                 .or_else(|| map.get("plans"))
-                .map(|v| parse_plan_value(v))
+                .map(parse_plan_value)
                 .unwrap_or_default();
 
             vec![ClickHousePlanNode {
@@ -70,23 +70,19 @@ pub fn diagnose_problems(plan: &ClickHousePlan) -> Vec<ProblemDiagnosis> {
 fn check_full_scans(nodes: &[ClickHousePlanNode], problems: &mut Vec<ProblemDiagnosis>) {
     for node in nodes {
         let nt_lower = node.node_type.to_lowercase();
-        if nt_lower.contains("readfrommergetree") || nt_lower.contains("read from") {
-            if let Some(ref desc) = node.description {
-                if desc.contains("granules") {
-                    problems.push(ProblemDiagnosis {
-                        category: OptimizationCategory::MissingIndex,
-                        severity: 0.7,
-                        description: format!(
-                            "Full granule read detected: {}",
-                            desc
-                        ),
-                        affected_tables: vec![],
-                        suggested_approach:
-                            "Add a skip index (minmax, bloom_filter, or set) to reduce granule reads"
-                                .to_string(),
-                    });
-                }
-            }
+        if (nt_lower.contains("readfrommergetree") || nt_lower.contains("read from"))
+            && let Some(ref desc) = node.description
+            && desc.contains("granules")
+        {
+            problems.push(ProblemDiagnosis {
+                category: OptimizationCategory::MissingIndex,
+                severity: 0.7,
+                description: format!("Full granule read detected: {}", desc),
+                affected_tables: vec![],
+                suggested_approach:
+                    "Add a skip index (minmax, bloom_filter, or set) to reduce granule reads"
+                        .to_string(),
+            });
         }
         check_full_scans(&node.children, problems);
     }

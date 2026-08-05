@@ -1,6 +1,7 @@
 use crate::types::SqlPhase;
 
-pub const EXPERT_ROLE: &str = "ClickHouse Performance Expert specialized in MergeTree query optimization";
+pub const EXPERT_ROLE: &str =
+    "ClickHouse Performance Expert specialized in MergeTree query optimization";
 
 pub const FEW_SHOT_EXAMPLES: &str = r#"
 EXAMPLE OPTIMIZATIONS (ClickHouse):
@@ -26,10 +27,10 @@ EXAMPLE OPTIMIZATIONS (ClickHouse):
    Query: SELECT * FROM events PREWHERE user_id = 123 WHERE complex_condition
    Result: Reads only filter column first, skips rows earlier
 
-5. ORDER BY tuning
-   Problem: Query frequently filters on (tenant_id, event_type) but table sorted by (timestamp)
-   Solution: ALTER TABLE events MODIFY ORDER BY (tenant_id, event_type, timestamp)
-   Result: Primary key index now skips granules efficiently
+5. PREDICATE ALIGNMENT
+   Problem: A function wrapped around the sorting-key column prevents efficient pruning
+   Solution: Rewrite the predicate as a direct range on the sorting-key column
+   Result: Primary-key granules can be skipped efficiently
 
 6. PROJECTION for different access pattern
    Problem: Table sorted by (user_id, ts) but queries also filter by (product_id)
@@ -41,14 +42,13 @@ EXAMPLE OPTIMIZATIONS (ClickHouse):
    Solution: CREATE MATERIALIZED VIEW mv_daily_stats ENGINE=SummingMergeTree
    Result: Pre-aggregated data, sub-millisecond reads
 
-8. CODEC optimization
-   Problem: Large column with poor compression
-   Solution: ALTER TABLE events MODIFY COLUMN payload CODEC(ZSTD(3))
-   Result: Better compression ratio, faster reads from disk
+8. AVOID UNNECESSARY FINAL
+   Problem: FINAL forces expensive on-the-fly merging when exact deduplication is not required
+   Solution: Remove FINAL or rewrite the query with an explicit latest-row aggregation
+   Result: Avoids merging all selected parts during the query
 "#;
 
-pub const OPTIMIZATION_TYPE_LIST: &str =
-    "AddSkipIndex, AddProjection, AddMaterializedView, RewritePrewhere, TuneOrderBy, RewriteSubquery, RewriteJoin, ChangeCodec, Other";
+pub const OPTIMIZATION_TYPE_LIST: &str = "AddSkipIndex, AddProjection, AddMaterializedView, RewritePrewhere, RewriteSubquery, RewriteJoin, Other";
 
 pub fn phase_guidance(phase: &SqlPhase) -> &'static str {
     match phase {
@@ -58,11 +58,9 @@ pub fn phase_guidance(phase: &SqlPhase) -> &'static str {
         SqlPhase::QueryRewrite => {
             "Focus on QUERY REWRITES: PREWHERE optimization, array join optimization, subquery to JOIN, FINAL optimization."
         }
-        SqlPhase::Combined => {
-            "Combine skip indexes with query rewrites and ORDER BY tuning for maximum impact."
-        }
+        SqlPhase::Combined => "Combine skip indexes with safe query rewrites for maximum impact.",
         SqlPhase::Aggressive => {
-            "Try PROJECTIONS, MATERIALIZED VIEWS, different sorting keys, codec changes, and engine parameter tuning."
+            "Try PROJECTIONS, self-contained MATERIALIZED VIEWS, and substantial query rewrites. Do not modify sorting keys or codecs during a live benchmark."
         }
     }
 }
